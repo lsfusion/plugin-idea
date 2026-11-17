@@ -23,8 +23,6 @@ public class FormView {
 
     public ContainerView mainContainer;
 
-    public Integer overridePageWidth;
-
     protected PropertyDrawView editButton;
     protected PropertyDrawView dropButton;
     protected PropertyDrawView refreshButton;

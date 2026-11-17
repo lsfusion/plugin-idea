@@ -24,10 +24,6 @@ public class FormViewProxy extends ViewProxy<FormView> {
         target.caption = caption;
     }
 
-    public void setOverridePageWidth(Integer overridePageWidth) {
-        target.overridePageWidth = overridePageWidth;
-    }
-
     /* ========= Redirection to Main Container ========= */
 
     public void setSize(Dimension size) {
