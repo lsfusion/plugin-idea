@@ -20,6 +20,7 @@ import com.lsfusion.design.DesignInfo;
 import com.lsfusion.design.model.ComponentView;
 import com.lsfusion.design.model.ContainerView;
 import com.lsfusion.design.model.FilterControlsView;
+import com.lsfusion.design.model.OrdersView;
 import com.lsfusion.design.model.entity.FormEntity;
 import com.lsfusion.design.ui.*;
 import com.lsfusion.util.BaseUtils;
@@ -286,7 +287,7 @@ public class EmbeddedDesign extends FormDesign {
     }
 
     private boolean defaultSelection(ComponentView component) {
-        return !(component instanceof FilterControlsView);
+        return !(component instanceof FilterControlsView) && !(component instanceof OrdersView);
     }
 
     private void redrawComponents() {

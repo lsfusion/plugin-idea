@@ -38,6 +38,7 @@
             <li>Fixed IDE errors <code>PSI and index do not match</code> and references resolving to wrong elements after a plugin update, until the file was changed or the caches invalidated: each plugin version now reindexes the lsFusion files once</li>
             <li>The <code>lsfusion_find_elements</code> MCP tool stops searching when the client drops the call through the IDE's MCP server, no longer holds up edits and saves while it completes its answer, and answers within <code>timeoutSeconds</code>, now at most 25 s, below the 30 s limit of some clients</li>
             <li>Fixed <code>lsfusion_find_elements</code> not telling that some, or all, of what matched did not fit into <code>maxSymbols</code>: such an answer is now marked <code>too large - max symbols hit</code>, and non-matching elements are no longer added to it</li>
+            <li>Support <code>ORDERS(group)</code> and <code>ORDERS(TREE tree)</code> design components, unplaced by default</li>
         </ul>
     ]]>
     </change-notes>

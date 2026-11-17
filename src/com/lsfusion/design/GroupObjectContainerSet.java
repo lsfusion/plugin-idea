@@ -6,6 +6,7 @@ import com.lsfusion.design.ui.Alignment;
 import com.lsfusion.design.ui.FlexAlignment;
 
 public class GroupObjectContainerSet {
+    public static final String ORDERS_COMPONENT = "ORDERS";
     public static final String BOX_CONTAINER = "BOX";
         public static final String FILTERBOX_CONTAINER = "FILTERBOX";
             public static final String FILTERS_CONTAINER = "FILTERS";

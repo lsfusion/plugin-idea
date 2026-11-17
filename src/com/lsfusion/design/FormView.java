@@ -14,6 +14,7 @@ import java.util.Map;
 
 import static com.lsfusion.design.GroupObjectContainerSet.FILTERCONTROLS_COMPONENT;
 import static com.lsfusion.design.GroupObjectContainerSet.FILTERS_CONTAINER;
+import static com.lsfusion.design.GroupObjectContainerSet.ORDERS_COMPONENT;
 
 public class FormView {
     public String caption = "";
@@ -134,6 +135,7 @@ public class FormView {
         setComponentSID(groupObjectView.toolbarSystem, getToolbarSystemSID(groupObjectView));
         setComponentSID(groupObjectView.getFiltersContainer(), getFiltersContainerSID(groupObjectView));
         setComponentSID(groupObjectView.getFilterControlsComponent(), getFilterControlsComponentSID(groupObjectView));
+        setComponentSID(groupObjectView.getOrdersComponent(), getOrdersComponentSID(groupObjectView));
 
         for (ObjectView object : groupObjectView) {
             mobjects.put(object.entity, object);
@@ -149,6 +151,7 @@ public class FormView {
         setComponentSID(treeGroupView, getGridSID(treeGroupView));
         setComponentSID(treeGroupView.toolbarSystem, getToolbarSystemSID(treeGroupView));
         setComponentSID(treeGroupView.getFiltersContainer(), getFiltersContainerSID(treeGroupView));
+        setComponentSID(treeGroupView.getOrdersComponent(), getOrdersComponentSID(treeGroupView));
         mtreeGroups.put(treeGroupEntity, treeGroupView);
     }
 
@@ -324,6 +327,14 @@ public class FormView {
 
     public static String getFilterControlsComponentSID(String sID) {
         return FILTERCONTROLS_COMPONENT + "(" + sID + ")";
+    }
+
+    public static String getOrdersComponentSID(PropertyGroupContainerView containerView) {
+        return getOrdersComponentSID(containerView.getPropertyGroupContainerSID());
+    }
+
+    public static String getOrdersComponentSID(String sID) {
+        return ORDERS_COMPONENT + "(" + sID + ")";
     }
 
     public static String getFilterSID(String name) {

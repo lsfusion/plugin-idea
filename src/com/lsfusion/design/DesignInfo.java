@@ -220,6 +220,8 @@ public class DesignInfo {
                         return DefaultFormView.getFilterBoxContainerSID(groupName);
                     case "FILTERCONTROLS": 
                         return FormView.getFilterControlsComponentSID(groupName);
+                    case "ORDERS":
+                        return FormView.getOrdersComponentSID(groupName);
                     case "FILTERGROUPS" : 
                         return DefaultFormView.getFilterGroupsContainerSID(groupName);
                     case "FILTERS" :

@@ -15,6 +15,7 @@ public class GroupObjectView extends ArrayList<ObjectView> implements PropertyGr
     public ToolbarView toolbarSystem;
     public ContainerView filtersContainer;
     public ComponentView filterControls;
+    public ComponentView orders;
 
     public GroupObjectView(GroupObjectEntity entity) {
         this.entity = entity;
@@ -33,6 +34,9 @@ public class GroupObjectView extends ArrayList<ObjectView> implements PropertyGr
         
         filterControls = new FilterControlsView();
         filterControls.setAlignment(FlexAlignment.STRETCH);
+
+        orders = new OrdersView();
+        orders.setAlignment(FlexAlignment.STRETCH);
     }
 
     public String getCaption() {
@@ -66,6 +70,11 @@ public class GroupObjectView extends ArrayList<ObjectView> implements PropertyGr
     @Override
     public ComponentView getFilterControlsComponent() {
         return filterControls;
+    }
+
+    @Override
+    public ComponentView getOrdersComponent() {
+        return orders;
     }
 
     public void addFilter(FilterView filter) {

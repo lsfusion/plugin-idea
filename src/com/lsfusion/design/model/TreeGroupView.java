@@ -49,6 +49,7 @@ public class TreeGroupView extends ComponentView implements PropertyGroupContain
     public ToolbarView toolbarSystem;
     public ContainerView filtersContainer;
     public ComponentView filterControls;
+    public ComponentView orders;
 
     private TreeGroupTableModel model = new TreeGroupTableModel();
 
@@ -82,6 +83,9 @@ public class TreeGroupView extends ComponentView implements PropertyGroupContain
 
         filterControls = new FilterControlsView();
         filterControls.setAlignment(FlexAlignment.STRETCH);
+
+        orders = new OrdersView();
+        orders.setAlignment(FlexAlignment.STRETCH);
     }
 
     @Override
@@ -142,6 +146,11 @@ public class TreeGroupView extends ComponentView implements PropertyGroupContain
     @Override
     public ComponentView getFilterControlsComponent() {
         return filterControls;
+    }
+
+    @Override
+    public ComponentView getOrdersComponent() {
+        return orders;
     }
 
     public void addFilter(FilterView filter) {

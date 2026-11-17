@@ -7,4 +7,5 @@ public interface PropertyGroupContainerView {
     
     ContainerView getFiltersContainer();
     ComponentView getFilterControlsComponent();
+    ComponentView getOrdersComponent();
 }
