@@ -15,6 +15,7 @@
             <li>Fixed migration entries on rename when <code>logics.topModule</code> lists several modules</li>
             <li>Fixed <code>PRIORITY</code> of a module that is not open in the editor being read as its <code>REQUIRE</code> list, so an ambiguous name used there could resolve to the first required module instead of the priority one</li>
             <li>Fixed LSF names in strings of Java code, such as <code>findProperty("...")</code>, sometimes losing highlighting and navigation until the IDE was restarted</li>
+            <li>Fixed <code>relatedElements</code> and <code>classes</code> declared outside <code>modules</code> in the <code>lsfusion_find_elements</code> MCP tool</li>
         </ul>
     ]]>
     </change-notes>
