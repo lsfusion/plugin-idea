@@ -36,6 +36,10 @@ public class ToolbarViewProxy extends ComponentViewProxy<ToolbarView> {
         target.showCalculateSum = showCalculateSum;
     }
 
+    public void setShowCalculateStatistics(boolean showCalculateStatistics) {
+        target.showCalculateStatistics = showCalculateStatistics;
+    }
+
     public void setShowPrintGroupXls(boolean showPrintGroupXls) {
         target.showPrintGroupXls = showPrintGroupXls;
     }

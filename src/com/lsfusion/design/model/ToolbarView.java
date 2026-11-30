@@ -30,6 +30,7 @@ public class ToolbarView extends ComponentView {
             new ReflectionProperty("showSettings"),
             new ReflectionProperty("showCountQuantity"),
             new ReflectionProperty("showCalculateSum"),
+            new ReflectionProperty("showCalculateStatistics"),
             new ReflectionProperty("showPrintGroupXls"),
             new ReflectionProperty("showManualUpdate").setExpert()
     );
@@ -46,6 +47,7 @@ public class ToolbarView extends ComponentView {
     public boolean showSettings = true;
     public boolean showCountQuantity = true;
     public boolean showCalculateSum = true;
+    public boolean showCalculateStatistics = true;
     public boolean showPrintGroupXls = true;
     public boolean showManualUpdate = true;
 
@@ -79,6 +81,10 @@ public class ToolbarView extends ComponentView {
 
     public boolean isShowCalculateSum() {
         return showCalculateSum;
+    }
+
+    public boolean isShowCalculateStatistics() {
+        return showCalculateStatistics;
     }
 
     public boolean isShowPrintGroupXls() {
@@ -116,13 +122,16 @@ public class ToolbarView extends ComponentView {
             if (isShowSettings()) {
                 panel.add(new ToolbarGridButton(LSFIcons.Design.PREFERENCES));
             }
-            if (isShowCountQuantity() || isShowCalculateSum()) {
+            if (isShowCountQuantity() || isShowCalculateSum() || isShowCalculateStatistics()) {
                 addSeparator(panel);
                 if (isShowCountQuantity()) {
                     panel.add(new ToolbarGridButton(LSFIcons.Design.QUANTITY));
                 }
                 if (isShowCalculateSum()) {
                     panel.add(new ToolbarGridButton(LSFIcons.Design.SUM));
+                }
+                if (isShowCalculateStatistics()) {
+                    panel.add(new ToolbarGridButton(LSFIcons.Design.STATISTICS));
                 }
             }
             if (isShowPrintGroupXls()) {

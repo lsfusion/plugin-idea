@@ -81,6 +81,7 @@ public final class LSFIcons {
         public static final Icon PREFERENCES = loadIcon("/images/design/userPreferences.png");
         public static final Icon QUANTITY = loadIcon("/images/design/quantity.png");
         public static final Icon SUM = loadIcon("/images/design/sum.png");
+        public static final Icon STATISTICS = loadIcon("/images/design/statistics.png");
         public static final Icon PRINT_XLS = loadIcon("/images/design/excelbw.png");
     }
 }

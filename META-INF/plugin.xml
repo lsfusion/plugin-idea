@@ -21,6 +21,7 @@
             <li>Fixed the Design preview keeping every earlier build of a form in memory, along with the project after it was closed</li>
             <li>lsFusion files highlighted at the same time, such as editors side by side, several open projects or background problem checks, are no longer annotated one at a time</li>
             <li>Fixed Go to Symbol sometimes leaving out LSF properties and actions, or listing those of another open project, when searches overlapped, and keeping the found properties and actions in memory, along with their project, until the next search</li>
+            <li>The <code>showCalculateStatistics</code> option of a toolbar in <code>DESIGN</code> is recognized, and the design preview shows its button</li>
         </ul>
     ]]>
     </change-notes>
