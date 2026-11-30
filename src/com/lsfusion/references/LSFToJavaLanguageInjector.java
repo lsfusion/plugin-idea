@@ -81,7 +81,15 @@ public class LSFToJavaLanguageInjector implements MultiHostInjector {
         if(stack.contains(psiClass))
             return;
         stack.push(psiClass);
+        try {
+            injectInto(registrar, psiClass);
+        } finally {
+            // a cancelled run must not leave the class here: this thread would never inject into it again
+            stack.pop();
+        }
+    }
 
+    private void injectInto(@NotNull MultiHostRegistrar registrar, @NotNull PsiClass psiClass) {
         Collection<PsiLanguageInjectionHost> hosts = PsiTreeUtil.findChildrenOfType(psiClass, PsiLanguageInjectionHost.class);
 
         // группировка по префиксам по неизвестной причине не работает
@@ -168,8 +176,6 @@ public class LSFToJavaLanguageInjector implements MultiHostInjector {
                     registrar.doneInjecting();
             }
         }
-        
-        stack.pop();
     }
 
     @NotNull
