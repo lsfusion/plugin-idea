@@ -26,6 +26,10 @@
   ]
 }
 
+// Using a rule with stubClass (a global declaration) inside a statement of another rule that MCP search returns
+// (com.lsfusion.mcp.LSFMCPDeclaration) needs MCPSearchUtils.getNameDeclTypes updated: the search by names finds
+// statements only through the indices listed there
+
 script ::= << isExpressionParsing >> propertyExpression
         | << isActionParsing >> listActionStatement*
         | moduleHeader lazyScriptStatement*

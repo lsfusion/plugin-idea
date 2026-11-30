@@ -17,6 +17,7 @@ import com.intellij.openapi.util.Conditions;
 import com.intellij.openapi.util.TextRange;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiElement;
+import com.intellij.psi.PsiFile;
 import com.intellij.psi.PsiReference;
 import com.intellij.psi.SmartPointerManager;
 import com.intellij.psi.SmartPsiElementPointer;
@@ -414,18 +415,46 @@ public class MCPSearchUtils {
         }
     }
 
-    private static boolean submitTypeTasks(Project project, GlobalSearchScope searchScope, Set<LSFMCPDeclaration.ElementType> elementTypes, Processor<LSFMCPDeclaration> processor, TaskSubmitter submit) {
+    // The kinds of global declarations, each in an index by its name, whose names a statement of the type has (see
+    // LSFMCPDeclaration.getNameDeclarations): its own kind and the ones the grammar puts inside it - a module's NAMESPACE,
+    // a property's AGGR parameters and AGGR and NONULL events, and every kind in a META declaration
+    private static List<GlobalDeclStubElementType<?, ?>> getNameDeclTypes(LSFMCPDeclaration.ElementType type) {
+        return switch (type) {
+            case MODULE -> List.of(LSFStubElementTypes.MODULE, LSFStubElementTypes.EXPLICIT_NAMESPACE);
+            case PROPERTY -> List.of(LSFStubElementTypes.STATEMENTPROP, LSFStubElementTypes.AGGRPARAMPROP, LSFStubElementTypes.BASEEVENTACTION);
+            case META -> List.of(LSFStubElementTypes.MODULE, LSFStubElementTypes.EXPLICIT_NAMESPACE, LSFStubElementTypes.CLASS, LSFStubElementTypes.GROUP,
+                    LSFStubElementTypes.STATEMENTPROP, LSFStubElementTypes.AGGRPARAMPROP, LSFStubElementTypes.STATEMENTACTION, LSFStubElementTypes.BASEEVENTACTION,
+                    LSFStubElementTypes.FORM, LSFStubElementTypes.NAVIGATORELEMENT, LSFStubElementTypes.META, LSFStubElementTypes.WINDOW, LSFStubElementTypes.TABLE);
+            default -> List.of(type.stubType);
+        };
+    }
+
+    // Without names, every declaration of the type is loaded, and processing it loads its file. With names, only the
+    // declarations whose name matches are loaded, from the index of each kind a statement of the type takes names from
+    private static boolean submitTypeTasks(Project project, GlobalSearchScope searchScope, Set<LSFMCPDeclaration.ElementType> elementTypes, List<NameFilter> nameFilters, Processor<LSFMCPDeclaration> processor, TaskSubmitter submit) {
         boolean typesFullyStreamable = !elementTypes.isEmpty();
         for (LSFMCPDeclaration.ElementType et : elementTypes.isEmpty() ? priorityTypes : (Collection<LSFMCPDeclaration.ElementType>) elementTypes) {
             GlobalDeclStubElementType<?, ?> stubType = et.stubType;
             if (stubType != null) { // only index-backed types
-                LSFStringStubIndex<? extends LSFGlobalDeclaration> index = stubType.getGlobalIndex();
                 submit.submit(getPriority(et), () -> readAction(project, () -> {
-                    for (String key : index.getAllKeys(project)) {
-                        Collection<? extends LSFGlobalDeclaration> items = LSFGlobalResolver.getItemsFromIndex(index, key, project, searchScope, LSFLocalSearchScope.GLOBAL);
-                        for (LSFGlobalDeclaration<?, ?> it : items) {
-                            if (!processStatement(it, processor))
-                                return; // stop this iteration
+                    for (GlobalDeclStubElementType<?, ?> declType : nameFilters.isEmpty() ? List.of(stubType) : getNameDeclTypes(et)) {
+                        LSFStringStubIndex<? extends LSFGlobalDeclaration> index = declType.getGlobalIndex();
+                        for (String key : index.getAllKeys(project)) {
+                            if (!nameFilters.isEmpty() && !ContainerUtil.exists(nameFilters, f -> f.matches(key)))
+                                continue;
+                            if (declType == stubType) {
+                                for (LSFGlobalDeclaration<?, ?> it : LSFGlobalResolver.getItemsFromIndex(index, key, project, searchScope, LSFLocalSearchScope.GLOBAL)) {
+                                    if (!processStatement(it, processor))
+                                        return; // stop this iteration
+                                }
+                            } else {
+                                // inside a META declaration too: it names that META statement
+                                for (LSFGlobalDeclaration<?, ?> it : index.getElements(key, project, searchScope)) {
+                                    LSFMCPDeclaration statement = getStatementOfType(it, et);
+                                    if (statement != null && !processor.process(statement))
+                                        return;
+                                }
+                            }
                         }
                     }
                 }));
@@ -434,6 +463,20 @@ public class MCPSearchUtils {
             }
         }
         return typesFullyStreamable;
+    }
+
+    // The statement getMCPDeclaration finds around a declaration of another kind if it is of the type, but through the
+    // stub tree while the file is not loaded: most of these declarations are in statements of other types (events, for
+    // example). Only stubbed elements are seen then, and the statements they name (see getNameDeclTypes) are stubbed
+    private static @Nullable LSFMCPDeclaration getStatementOfType(PsiElement decl, LSFMCPDeclaration.ElementType type) {
+        LSFMCPDeclaration statement = null;
+        for (PsiElement element = decl; element != null && !(element instanceof PsiFile); element = PsiTreeUtil.getStubOrPsiParent(element)) {
+            if (element instanceof LSFMetaDeclaration meta) // the statement of everything inside it
+                return type == LSFMCPDeclaration.ElementType.META ? meta : null;
+            if (statement == null && element instanceof LSFMCPDeclaration nearest)
+                statement = nearest;
+        }
+        return statement != null && statement.getMCPType() == type ? statement : null;
     }
 
     private static boolean submitClassTasks(Project project, GlobalSearchScope searchScope, QueryTargets targets, Processor<LSFMCPDeclaration> processor, TaskSubmitter submit, boolean onlyPropertiesClassesActions) {
@@ -702,14 +745,22 @@ public class MCPSearchUtils {
             return;
         }
 
+        // With names, the type iterations reach every statement of their types a name matches (see submitTypeTasks): if
+        // each requested type has one, the other iterations would only bring statements to reject
+        if (!nameFilters.isEmpty() && !elementTypes.isEmpty() && ContainerUtil.and(elementTypes, et -> et.stubType != null)) {
+            submitTypeTasks(project, searchScope, elementTypes, nameFilters, processor, submit);
+            return;
+        }
+
         // Track which blocks are fully streamable while assembling iterations.
         // Name/code filters are considered fully streamable only if ALL matchers are "word-only" with length >= 3.
         // Name/code-based iterations (only for word length >= 3)
         boolean nameFullyStreamable = submitWordTasks(project, searchScope, nameFilters, processor, submit);
         boolean containsFullyStreamable = submitWordTasks(project, searchScope, containsFilters, processor, submit);
 
-        // Element-type iterations (only for index-backed types and only if elementTypes filter provided)
-        boolean typesFullyStreamable = submitTypeTasks(project, searchScope, elementTypes, processor, submit);
+        // Element-type iterations (only for index-backed types): the requested types or, without them, priorityTypes,
+        // matched by name when names are given
+        boolean typesFullyStreamable = submitTypeTasks(project, searchScope, elementTypes, nameFilters, processor, submit);
 
         // Classes-based iterations
         boolean classesFullyStreamable = submitClassTasks(project, searchScope, targets, processor, submit, isOnlyPropertiesClassesActions(elementTypes));
@@ -1577,8 +1628,7 @@ public class MCPSearchUtils {
                 hays = names;
             }
             for(String hay : hays)
-                if ((f.word == null || hay.toLowerCase(Locale.ROOT).contains(f.word.toLowerCase(Locale.ROOT))) &&
-                    (f.regex == null || f.regex.matcher(hay).find()))
+                if (f.matches(hay))
                     return true;
         }
         return false;
@@ -1591,14 +1641,21 @@ public class MCPSearchUtils {
     private static class NameFilter {
         final String word;
         final Pattern regex;
-        
+        private final String lowerWord; // matches runs on every key of the indices searched
+
         public boolean isWordStreamable() {
             return word != null && word.length() >= 3 && regex == null;
+        }
+
+        boolean matches(String hay) {
+            return (lowerWord == null || hay.toLowerCase(Locale.ROOT).contains(lowerWord)) &&
+                    (regex == null || regex.matcher(hay).find());
         }
 
         NameFilter(String word, Pattern regex) {
             this.word = word;
             this.regex = regex;
+            this.lowerWord = word != null ? word.toLowerCase(Locale.ROOT) : null;
         }
     }
 
