@@ -13,6 +13,7 @@
             <li>Plugin errors and UI freezes can be reported to the plugin authors</li>
             <li>The <code>lsfusion_report_feedback</code> MCP tool tells agents to offer a report rather than wait to be asked, gives the server's limits on a report, and says what each answer means</li>
             <li>Fixed migration entries on rename when <code>logics.topModule</code> lists several modules</li>
+            <li>Fixed <code>PRIORITY</code> of a module that is not open in the editor being read as its <code>REQUIRE</code> list, so an ambiguous name used there could resolve to the first required module instead of the priority one</li>
         </ul>
     ]]>
     </change-notes>

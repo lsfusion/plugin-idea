@@ -57,8 +57,8 @@ public class ModuleStubImpl extends NamespaceStubImpl<ModuleStubElement, LSFModu
         LSFFile file = getFile();
 
         List<LSFNamespaceReference> result = new ArrayList<>();
-        for (StringRef req : requires) {
-            result.add(LSFElementGenerator.createNamespaceRefFromText(req, file));
+        for (StringRef priority : priorities) {
+            result.add(LSFElementGenerator.createNamespaceRefFromText(priority, file));
         }
         return result;
     }
