@@ -28,6 +28,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.net.HttpURLConnection
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.job
 import kotlin.coroutines.coroutineContext
 
 @Serializable
@@ -400,7 +402,7 @@ class McpToolset : com.intellij.mcpserver.McpToolset {
         minSymbols: Int = MCPSearchUtils.DEFAULT_MIN_SYMBOLS,
         @McpDescription(description = "Hard cap for total output size in JSON chars (>= 1). Default: ${MCPSearchUtils.DEFAULT_MAX_SYMBOLS}.")
         maxSymbols: Int = MCPSearchUtils.DEFAULT_MAX_SYMBOLS,
-        @McpDescription(description = "Best-effort wall-clock timeout in seconds (>= 1). A larger value than ${MCPSearchUtils.MAX_TIMEOUT_SECS} is lowered to ${MCPSearchUtils.MAX_TIMEOUT_SECS}. Default: ${MCPSearchUtils.DEFAULT_TIMEOUT_SECS}.")
+        @McpDescription(description = "Best-effort wall-clock timeout in seconds (>= 1): the answer, possibly partial, comes by then. A larger value than ${MCPSearchUtils.MAX_TIMEOUT_SECS} is lowered to ${MCPSearchUtils.MAX_TIMEOUT_SECS}. Keep it below the MCP client's own time limit for a call (30 s in some clients): a call the client aborts returns nothing. Default: ${MCPSearchUtils.DEFAULT_TIMEOUT_SECS}.")
         timeoutSeconds: Int = MCPSearchUtils.DEFAULT_TIMEOUT_SECS,
     ): FindElementsResult {
         // Prefer project from MCP call context (correct when multiple projects are open).
@@ -430,10 +432,15 @@ class McpToolset : com.intellij.mcpserver.McpToolset {
                 query.put("moreFilters", moreFilters)
             }
 
-            val result = MCPSearchUtils.findElements(project, query)
+            // The IDE's MCP server cancels the job of the call when the client drops the request that carries it (closing
+            // only an SSE stream does not); the search, which blocks this thread meanwhile, polls the job
+            val job = coroutineContext.job
+            val result = MCPSearchUtils.findElements(project, query) { job.isCancelled }
             val jsonElement = json.parseToJsonElement(result.toString())
             return json.decodeFromJsonElement<FindElementsResult>(jsonElement)
         } catch (e: McpExpectedError) {
+            throw e
+        } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             // Preserve user-visible error text

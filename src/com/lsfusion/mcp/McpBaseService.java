@@ -197,7 +197,9 @@ public abstract class McpBaseService extends RestService {
                                                     Object id,
                                                     @NotNull JSONObject arguments) {
         try {
-            JSONObject payloadObj = MCPSearchUtils.findElements(project, arguments);
+            // No way to tell the caller has gone: the request is handled on the built-in server's I/O thread, which then
+            // reads nothing, so the call ends by its timeoutSeconds
+            JSONObject payloadObj = MCPSearchUtils.findElements(project, arguments, () -> false);
             return rpcResult(jsonrpc, id, buildLocalToolCallResult(payloadObj));
         } catch (MCPSearchUtils.InvalidQueryException e) {
             return rpcResult(jsonrpc, id, buildToolCallErrorResult(TOOL_NAME, e.getMessage()));
@@ -586,7 +588,7 @@ public abstract class McpBaseService extends RestService {
                                 .put("type", "integer")
                                 .put("minimum", 1)
                                 .put("default", MCPSearchUtils.DEFAULT_TIMEOUT_SECS)
-                                .put("description", "Best-effort wall-clock timeout in seconds (>= 1). A larger value than " + MCPSearchUtils.MAX_TIMEOUT_SECS + " is lowered to " + MCPSearchUtils.MAX_TIMEOUT_SECS + ". Default: " + MCPSearchUtils.DEFAULT_TIMEOUT_SECS + ".")))
+                                .put("description", "Best-effort wall-clock timeout in seconds (>= 1): the answer, possibly partial, comes by then. A larger value than " + MCPSearchUtils.MAX_TIMEOUT_SECS + " is lowered to " + MCPSearchUtils.MAX_TIMEOUT_SECS + ". Keep it below the MCP client's own time limit for a call (30 s in some clients): a call the client aborts returns nothing. Default: " + MCPSearchUtils.DEFAULT_TIMEOUT_SECS + ".")))
                 .put("additionalProperties", false);
 
         JSONObject inputSchema = new JSONObject()
