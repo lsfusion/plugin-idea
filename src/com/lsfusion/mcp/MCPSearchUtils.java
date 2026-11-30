@@ -23,6 +23,7 @@ import com.intellij.psi.SmartPsiElementPointer;
 import com.intellij.psi.search.GlobalSearchScope;
 import com.intellij.psi.search.ProjectScope;
 import com.intellij.psi.search.PsiSearchHelper;
+import com.intellij.psi.search.PsiSearchScopeUtil;
 import com.intellij.psi.search.UsageSearchContext;
 import com.intellij.psi.util.PsiTreeUtil;
 import com.intellij.util.MergeQuery;
@@ -58,6 +59,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 /**
@@ -308,10 +310,8 @@ public class MCPSearchUtils {
 
     // selected - the statements already in the result, null if the query has a single filter object
     private static Processor<LSFMCPDeclaration> createSearchProcessor(SearchState state, @Nullable Set<LSFMCPDeclaration> selected, List<NameFilter> nameFilters, List<NameFilter> containsFilters, Set<LSFMCPDeclaration.ElementType> elementTypes, QueryTargets targets, GlobalSearchScope searchScope) {
-        // Per filter object: a statement another filter object rejected can match this one, and the related traversal
-        // results depend on the filter's related elements and search scope
+        // Per filter object: a statement another filter object rejected can match this one
         Set<LSFMCPDeclaration> seen = Collections.newSetFromMap(new ConcurrentHashMap<>());
-        ConcurrentMap<RelatedKey, Boolean> relatedCache = new ConcurrentHashMap<>();
         return st -> {
             if (state.stopRequested.get()) {
                 return false;
@@ -327,7 +327,7 @@ public class MCPSearchUtils {
 
             SelectedStatement selSt;
             try {
-                selSt = matchesAllFilters(st, nameFilters, containsFilters, elementTypes, targets.getClasses(), targets.getRelated(), searchScope, relatedCache)
+                selSt = matchesAllFilters(st, nameFilters, containsFilters, elementTypes, targets.getClasses(), searchScope)
                         ? new SelectedStatement(st, searchScope, room) : null;
             } catch (RuntimeException | Error e) {
                 seen.remove(st); // read action cancelled by a write action - the restarted task has to process st again
@@ -396,7 +396,7 @@ public class MCPSearchUtils {
     // Search tasks may run for a long time, and a long blocking read action delays every write action (VFS refresh,
     // for example), with the EDT stuck behind that pending write action. A non-blocking read action is cancelled by
     // a write action and restarted after it, so the tasks must tolerate repeating: statements are deduplicated by
-    // `seen` and related traversal results are memoized, so a restart mostly skips the work already done.
+    // `seen` and the related traversal by its visited marks, so a restart mostly skips the work already done.
     // inSmartMode: the change that caused the restart can also start indexing, and indices are unavailable then.
     private static void readAction(Project project, Runnable r) {
         readAction(project, () -> {
@@ -431,18 +431,6 @@ public class MCPSearchUtils {
                 LSFClassDeclaration cls = pointer.getElement();
                 if (cls != null)
                     result.add(cls);
-            }
-            return result;
-        }
-
-        // null if there is no related filter (empty if all its elements are gone)
-        @Nullable Map<LSFMCPDeclaration, Direction> getRelated() {
-            if (related.isEmpty()) return null;
-            Map<LSFMCPDeclaration, Direction> result = new HashMap<>();
-            for (Map.Entry<SmartPsiElementPointer<LSFMCPDeclaration>, Direction> entry : related.entrySet()) {
-                LSFMCPDeclaration decl = entry.getKey().getElement();
-                if (decl != null)
-                    result.put(decl, entry.getValue());
             }
             return result;
         }
@@ -494,13 +482,140 @@ public class MCPSearchUtils {
         return !targets.classes.isEmpty();
     }
 
-    private static boolean submitRelatedTasks(Project project, QueryTargets targets, GlobalSearchScope searchScope, Processor<LSFMCPDeclaration> processor, TaskSubmitter submit) {
-        // Global visited marks (single set for all directions)
-        final Set<LSFMCPDeclaration> visitedRelated = Collections.newSetFromMap(new ConcurrentHashMap<>());
+    // A statement is related to an element if it is reached from the element along the `uses` references only, or along
+    // the `used` ones only, so `both` runs the two traversals. What a traversal reaches is the result, no statement
+    // is checked against the elements afterwards: that check runs the traversal backwards, and along `used` - a search
+    // for references per statement - it costs far more than the forward run.
+    private static void submitRelatedTasks(Project project, Filter filter, Processor<LSFMCPDeclaration> processor, TaskSubmitter submit) {
+        QueryTargets targets = filter.targets();
+        // Visited marks per direction, shared by the traversals of all related elements
+        Map<Direction, Set<LSFMCPDeclaration>> visited = new EnumMap<>(Direction.class);
+        for (Direction dir : List.of(Direction.USES, Direction.USED))
+            visited.put(dir, Collections.newSetFromMap(new ConcurrentHashMap<>()));
+        List<SmartPsiElementPointer<LSFMCPDeclaration>> usedStarts = new ArrayList<>();
         for (Map.Entry<SmartPsiElementPointer<LSFMCPDeclaration>, Direction> unit : targets.related.entrySet()) {
-            submit.submit(1, () -> streamRelated(project, unit.getKey(), unit.getValue(), searchScope, processor, visitedRelated)); // read actions per node inside
+            if (unit.getValue() != Direction.USED)
+                submit.submit(1, () -> streamRelated(project, unit.getKey(), cur -> nextUses(cur, filter.baseScope()), processor, visited.get(Direction.USES))); // read actions per node inside
+            if (unit.getValue() != Direction.USES)
+                usedStarts.add(unit.getKey());
         }
-        return !targets.related.isEmpty();
+        if (usedStarts.isEmpty())
+            return;
+
+        if (filter.searchScope() == filter.baseScope()) { // no `modules` (see Filter)
+            for (SmartPsiElementPointer<LSFMCPDeclaration> start : usedStarts)
+                submit.submit(1, () -> streamRelated(project, start, cur -> nextUsed(cur, filter.baseScope()), processor, visited.get(Direction.USED)));
+            return;
+        }
+
+        // With `modules`, each statement on a `used` path from a related element to a statement of `modules` is used by
+        // that statement, directly or not. So a forward run from the statements of `modules`, which is cheap (references
+        // are resolved, not searched), passes all such paths. It records the reverse of each step, and the `used` result
+        // is what reaches a related element along these records, instead of a traversal searching references, which
+        // per statement costs far more and, for a widely used element, goes through most of a large project. The two
+        // differ where the search accepts a reference that resolves to another element (an overload, for example): such
+        // a step is not made. The result is kept up to date as the run goes, not computed after it: with many modules
+        // the run is long, and what it has found by the deadline is answered.
+        Set<LSFMCPDeclaration> collected = Collections.newSetFromMap(new ConcurrentHashMap<>()); // the statements run from
+        UsedReach reach = new UsedReach();
+        // The related elements are reached before the run, so that it passes on what it finds from the start (the
+        // executor takes the tasks of a priority in the order they are submitted); reached later, they would only find
+        // more at once
+        submit.submit(1, () -> {
+            Deque<LSFMCPDeclaration> found = new ArrayDeque<>();
+            readAction(project, () -> {
+                for (SmartPsiElementPointer<LSFMCPDeclaration> start : usedStarts) {
+                    LSFMCPDeclaration decl = start.getElement();
+                    if (decl != null)
+                        reach.reach(decl, found);
+                }
+                processFound(found, processor);
+            });
+        });
+        List<SmartPsiElementPointer<LSFFile>> filePointers = ApplicationManager.getApplication().runReadAction((Computable<List<SmartPsiElementPointer<LSFFile>>>) () ->
+                ContainerUtil.map(LSFFileUtils.getLsfFiles(filter.searchScope()), file -> SmartPointerManager.createPointer(file)));
+        for (SmartPsiElementPointer<LSFFile> filePointer : filePointers) {
+            submit.submit(1, () -> {
+                List<SmartPsiElementPointer<LSFMCPDeclaration>> statements = readAction(project, () -> {
+                    LSFFile file = filePointer.getElement();
+                    return file == null ? Collections.<SmartPsiElementPointer<LSFMCPDeclaration>>emptyList()
+                            : ContainerUtil.map(LSFMCPDeclaration.getMCPDeclarations(file), st -> SmartPointerManager.createPointer(st));
+                });
+                for (SmartPsiElementPointer<LSFMCPDeclaration> statement : statements)
+                    if (!collectUses(project, statement, filter.baseScope(), collected, reach, processor))
+                        return;
+            });
+        }
+    }
+
+    // The reversed steps of the forward run (see submitRelatedTasks), and the statements reaching a related element along
+    // them, kept up to date as the steps are recorded. A restarted or concurrent run of a statement records the same
+    // steps again, which changes nothing.
+    private static final class UsedReach {
+        private final Map<LSFMCPDeclaration, Set<LSFMCPDeclaration>> usedBy = new HashMap<>();
+        private final Set<LSFMCPDeclaration> reached = new HashSet<>();
+
+        // user uses used; adds to `found` the statements reaching a related element from now on
+        synchronized void step(LSFMCPDeclaration used, LSFMCPDeclaration user, Collection<LSFMCPDeclaration> found) {
+            usedBy.computeIfAbsent(used, k -> new HashSet<>()).add(user);
+            if (reached.contains(used))
+                reach(user, found);
+        }
+
+        synchronized void reach(LSFMCPDeclaration decl, Collection<LSFMCPDeclaration> found) {
+            Deque<LSFMCPDeclaration> dq = new ArrayDeque<>();
+            dq.add(decl);
+            while (!dq.isEmpty()) {
+                LSFMCPDeclaration cur = dq.removeFirst();
+                if (reached.add(cur)) {
+                    found.add(cur);
+                    dq.addAll(usedBy.getOrDefault(cur, Collections.emptySet()));
+                }
+            }
+        }
+    }
+
+    // Passes the found statements to `out`, each removed only once passed: `found` is kept outside the read action, which
+    // may be restarted, while UsedReach reports a statement once. A statement found by an earlier read action may be gone.
+    private static boolean processFound(Deque<LSFMCPDeclaration> found, Processor<LSFMCPDeclaration> out) {
+        while (!found.isEmpty()) {
+            LSFMCPDeclaration decl = found.peekFirst();
+            if (decl.isValid() && !out.process(decl))
+                return false;
+            found.removeFirst();
+        }
+        return true;
+    }
+
+    // Forward run from `start`, adding the statements it runs from to `collected` and its steps to `reach`, and passing
+    // to `out` what reaches a related element by them. Returns false if `out` stops the search.
+    private static boolean collectUses(Project project, SmartPsiElementPointer<LSFMCPDeclaration> start, GlobalSearchScope scope, Set<LSFMCPDeclaration> collected, UsedReach reach, Processor<LSFMCPDeclaration> out) {
+        Deque<SmartPsiElementPointer<LSFMCPDeclaration>> dq = new ArrayDeque<>();
+        dq.add(start);
+        Deque<LSFMCPDeclaration> found = new ArrayDeque<>();
+        while (!dq.isEmpty()) {
+            SmartPsiElementPointer<LSFMCPDeclaration> curPointer = dq.removeFirst();
+            RelatedStep step = readAction(project, () -> {
+                LSFMCPDeclaration cur = curPointer.getElement();
+                RelatedStep result = RelatedStep.SKIP;
+                if (cur != null && !collected.contains(cur)) {
+                    List<SmartPsiElementPointer<LSFMCPDeclaration>> next = new ArrayList<>();
+                    for (LSFMCPDeclaration neighbor : nextUses(cur, scope)) {
+                        reach.step(neighbor, cur, found);
+                        if (!collected.contains(neighbor))
+                            next.add(SmartPointerManager.createPointer(neighbor));
+                    }
+                    result = new RelatedStep(cur, next);
+                }
+                // with what a cancelled read action found, even if cur has been run from since
+                return processFound(found, out) ? result : null;
+            });
+            if (step == null)
+                return false;
+            if (step.decl() != null && collected.add(step.decl()))
+                dq.addAll(step.next());
+        }
+        return true;
     }
 
     private static void submitFileTasks(Project project, GlobalSearchScope searchScope, Processor<LSFMCPDeclaration> processor, TaskSubmitter submit) {
@@ -531,8 +646,13 @@ public class MCPSearchUtils {
         return fullyStreamable;
     }
 
-    // One filter object of the query (the root or an entry of `moreFilters`) with its names resolved
+    // One filter object of the query (the root or an entry of `moreFilters`) with its names resolved. baseScope is
+    // `scope`, searchScope is `scope` narrowed by `modules` (the same object without `modules`), which restricts the
+    // result only: classes and related elements are resolved in all of `scope`, since a related element is usually
+    // declared outside `modules` (which elements of B and C does A use), and the related traversal follows references
+    // there too.
     private record Filter(GlobalSearchScope searchScope,
+                          GlobalSearchScope baseScope,
                           List<NameFilter> nameFilters,
                           List<NameFilter> containsFilters,
                           Set<LSFMCPDeclaration.ElementType> elementTypes,
@@ -540,35 +660,36 @@ public class MCPSearchUtils {
 
     // Each name in `scope`, `modules`, `classes` and `relatedElements` must resolve, or the query fails: a name dropped
     // unnoticed would narrow the filter, and with none left `classes` / `relatedElements` would filter nothing, while
-    // `scope` / `modules` would match nothing. Classes and related elements are resolved in the search scope, so they
-    // are checked only once the `scope` and `modules` names resolve: in a scope the caller did not mean they could be
-    // reported in vain.
+    // `scope` / `modules` would match nothing. Classes and related elements are resolved in `scope` (see Filter), so
+    // they are checked only once the `scope` names resolve: in a scope the caller did not mean they could be reported
+    // in vain.
     private static @Nullable Filter parseFilter(@NotNull Project project, @NotNull JSONObject query, @NotNull String paramPrefix, @NotNull List<String> problems) {
         return ApplicationManager.getApplication().runReadAction((Computable<Filter>) () -> {
             List<String> unknownScope = new ArrayList<>();
-            GlobalSearchScope searchScope = buildScope(project, query.optString("scope"), unknownScope);
+            GlobalSearchScope baseScope = buildScope(project, query.optString("scope"), unknownScope);
             if (addUnresolved(problems, paramPrefix + "scope", unknownScope, "not an IDEA module of the project (lsFusion modules go to `modules`)"))
                 return null;
 
             String modules = query.optString("modules");
+            GlobalSearchScope searchScope = baseScope;
             if (!modules.isEmpty()) {
                 List<String> unknownModules = new ArrayList<>();
-                searchScope = searchScope.intersectWith(buildModulesFilter(project, modules, query.optBoolean("requiredModules", true), searchScope, unknownModules));
-                if (addUnresolved(problems, paramPrefix + "modules", unknownModules, "no such lsFusion module in `scope`"))
-                    return null;
+                searchScope = baseScope.intersectWith(buildModulesFilter(project, modules, query.optBoolean("requiredModules", true), baseScope, unknownModules));
+                addUnresolved(problems, paramPrefix + "modules", unknownModules, "no such lsFusion module in `scope`");
             }
 
             List<String> unknownClasses = new ArrayList<>();
             List<String> builtInClasses = new ArrayList<>();
-            Set<LSFClassDeclaration> classes = parseClasses(project, searchScope, query.optString("classes"), unknownClasses, builtInClasses);
-            addUnresolved(problems, paramPrefix + "classes", unknownClasses, "no such class in the search scope (see `scope`, `modules`)");
+            Set<LSFClassDeclaration> classes = parseClasses(project, baseScope, query.optString("classes"), unknownClasses, builtInClasses);
+            addUnresolved(problems, paramPrefix + "classes", unknownClasses, "no such class in `scope` (`modules` does not narrow this lookup)");
             addUnresolved(problems, paramPrefix + "classes", builtInClasses, "a built-in class; only custom classes (declared with `CLASS`) filter here");
 
             List<String> unknownRelated = new ArrayList<>();
-            Map<LSFMCPDeclaration, Direction> related = parseRelated(project, searchScope, query.optString("relatedElements"), query.optString("relatedDirection"), unknownRelated);
-            addUnresolved(problems, paramPrefix + "relatedElements", unknownRelated, "no such element in the search scope (see `scope`, `modules`); an item is `type:name` or `<module>(<line>:<col>)`");
+            Map<LSFMCPDeclaration, Direction> related = parseRelated(project, baseScope, query.optString("relatedElements"), query.optString("relatedDirection"), unknownRelated);
+            addUnresolved(problems, paramPrefix + "relatedElements", unknownRelated, "no such element in `scope` (`modules` does not narrow this lookup); an item is `type:name` or `<module>(<line>:<col>)`");
 
             return new Filter(searchScope,
+                    baseScope,
                     parseMatchersCsv(query.optString("names")),
                     parseMatchersCsv(query.optString("contains")),
                     parseElementTypes(query.optString("elementTypes")),
@@ -596,6 +717,13 @@ public class MCPSearchUtils {
         // Shared processor that applies all filters and returns false to stop the current iteration
         final Processor<LSFMCPDeclaration> processor = createSearchProcessor(state, selected, nameFilters, containsFilters, elementTypes, targets, searchScope);
 
+        // The related traversal reaches every related statement, and the processor has no check of its own for them
+        // (see submitRelatedTasks): another iteration would only bring statements to reject
+        if (!targets.related.isEmpty()) {
+            submitRelatedTasks(project, filter, processor, submit);
+            return;
+        }
+
         // Track which blocks are fully streamable while assembling iterations.
         // Name/code filters are considered fully streamable only if ALL matchers are "word-only" with length >= 3.
         // Name/code-based iterations (only for word length >= 3)
@@ -608,11 +736,8 @@ public class MCPSearchUtils {
         // Classes-based iterations
         boolean classesFullyStreamable = submitClassTasks(project, searchScope, targets, processor, submit, isOnlyPropertiesClassesActions(elementTypes));
 
-        // Related elements iterations: dynamically schedule traversal tasks
-        boolean relatedFullyStreamable = submitRelatedTasks(project, targets, searchScope, processor, submit);
-
         // Per-file iterations (fallback) — run only if no block is fully streamable
-        if (!nameFullyStreamable && !containsFullyStreamable && !classesFullyStreamable && !relatedFullyStreamable && !typesFullyStreamable) {
+        if (!nameFullyStreamable && !containsFullyStreamable && !classesFullyStreamable && !typesFullyStreamable) {
             submitFileTasks(project, searchScope, processor, submit);
         }
     }
@@ -1276,15 +1401,16 @@ public class MCPSearchUtils {
                                              List<NameFilter> containsFilters,
                                              Set<LSFMCPDeclaration.ElementType> elementTypes,
                                              @Nullable Set<LSFClassDeclaration> classDecls, // null - no filter
-                                             @Nullable Map<LSFMCPDeclaration, Direction> related, // null - no filter
-                                             GlobalSearchScope scope,
-                                             ConcurrentMap<RelatedKey, Boolean> relatedCache) {
+                                             GlobalSearchScope scope) {
         LSFMCPDeclaration.ElementType t;
-        return (elementTypes.isEmpty() || ((t = stmt.getMCPType()) != null && elementTypes.contains(t))) &&
+        // The index, word and file iterations see only the scope, but the related traversal and a class's parents
+        // follow references wherever they lead. Related elements need no check: only their traversal runs with them
+        // (see run)
+        return PsiSearchScopeUtil.isInScope(scope, stmt) &&
+                (elementTypes.isEmpty() || ((t = stmt.getMCPType()) != null && elementTypes.contains(t))) &&
                 (nameFilters.isEmpty() || matchesNameFilters(stmt, nameFilters, scope, false)) &&
                 (containsFilters.isEmpty() || matchesNameFilters(stmt, containsFilters, scope, true)) &&
-                (classDecls == null || matchesClassesFilter(stmt, classDecls, scope)) &&
-                (related == null || matchesRelatedFilters(stmt, related, scope, relatedCache));
+                (classDecls == null || matchesClassesFilter(stmt, classDecls, scope));
     }
 
     private static boolean matchesClassesFilter(LSFMCPDeclaration stmt, Set<LSFClassDeclaration> classDecls, GlobalSearchScope scope) {
@@ -1322,67 +1448,6 @@ public class MCPSearchUtils {
                     return true;
         }
         return false;
-    }
-
-    record RelatedKey(LSFMCPDeclaration stmt, Direction dir) {}
-
-    // Whether stmt reaches a related element along the `uses` or along the `used` references, the element's direction
-    // permitting. The memo is shared by the concurrent tasks of a filter object, so it gets final results only: a
-    // statement whose search is not finished must not be read as FALSE, neither by a cycle back to it nor by another
-    // task. The search is Tarjan's SCC algorithm: the statements of a strongly connected component reach the same
-    // elements, so FALSE becomes final for a whole component once its search is finished, and once a related element
-    // is found, each statement left on the stack reaches it.
-    private static boolean matchesRelatedFilters(LSFMCPDeclaration stmt,
-                                                 Map<LSFMCPDeclaration, Direction> related,
-                                                 GlobalSearchScope scope,
-                                                 ConcurrentMap<RelatedKey, Boolean> memo) {
-        if (related.isEmpty()) return false; // all related elements are gone (see QueryTargets)
-
-        class Search {
-            final Direction dir;
-            final Map<LSFMCPDeclaration, Integer> index = new HashMap<>(); // the visit order of this search
-            final Deque<LSFMCPDeclaration> stack = new ArrayDeque<>(); // visited and not in the memo yet
-
-            Search(Direction dir) {
-                this.dir = dir;
-            }
-
-            // -1 if cur reaches a related element, otherwise the lowest index of a statement on the stack it reaches
-            int visit(LSFMCPDeclaration cur) {
-                Boolean memoized = memo.get(new RelatedKey(cur, dir));
-                if (memoized != null) return memoized ? -1 : Integer.MAX_VALUE;
-                Integer onStack = index.get(cur); // a visited statement is in the memo once it leaves the stack
-                if (onStack != null) return onStack;
-                Direction relatedDir = related.get(cur);
-                if (relatedDir != null && (relatedDir == Direction.BOTH || relatedDir != dir)) return -1;
-
-                int curIndex = index.size();
-                index.put(cur, curIndex);
-                stack.push(cur);
-                int low = curIndex;
-                for (LSFMCPDeclaration next : dir == Direction.USES ? nextUses(cur, scope) : nextUsed(cur, scope)) {
-                    int nextLow = visit(next);
-                    if (nextLow < 0) return -1;
-                    low = Math.min(low, nextLow);
-                }
-                if (low == curIndex) { // cur is the root of its component, which reaches no related element
-                    LSFMCPDeclaration member;
-                    do {
-                        member = stack.pop();
-                        memo.put(new RelatedKey(member, dir), false);
-                    } while (member != cur);
-                }
-                return low;
-            }
-
-            boolean reaches(LSFMCPDeclaration start) {
-                if (visit(start) >= 0) return false;
-                for (LSFMCPDeclaration member : stack)
-                    memo.put(new RelatedKey(member, dir), true);
-                return true;
-            }
-        }
-        return new Search(Direction.USES).reaches(stmt) || new Search(Direction.USED).reaches(stmt);
     }
 
     private static boolean processStatement(LSFFullNameDeclaration element, Processor<LSFMCPDeclaration> out) {
@@ -1480,11 +1545,10 @@ public class MCPSearchUtils {
         static final RelatedStep SKIP = new RelatedStep(null, Collections.emptyList());
     }
 
-    // Unified streaming traversal with global visited marks
+    // Streaming traversal along one direction, `next` being its step, with visited marks shared by the traversals in it
     private static void streamRelated(Project project,
                                       SmartPsiElementPointer<LSFMCPDeclaration> start,
-                                      Direction dir,
-                                      GlobalSearchScope scope,
+                                      Function<LSFMCPDeclaration, Collection<LSFMCPDeclaration>> next,
                                       Processor<LSFMCPDeclaration> out,
                                       Set<LSFMCPDeclaration> visitedRelated) {
         // A separate read action per node (the traversal can be long, see readAction), the queue is kept outside
@@ -1495,24 +1559,16 @@ public class MCPSearchUtils {
             SmartPsiElementPointer<LSFMCPDeclaration> curPointer = dq.removeFirst();
             RelatedStep step = readAction(project, () -> {
                 LSFMCPDeclaration cur = curPointer.getElement();
-                if (cur == null || visitedRelated.contains(cur)) // element is gone / global across all related traversals
+                if (cur == null || visitedRelated.contains(cur)) // element is gone / already reached in this direction
                     return RelatedStep.SKIP;
                 // emit enclosing statement
                 if (!out.process(cur)) return null;
-                // collect neighbors according to direction
-                List<LSFMCPDeclaration> neighbors = new ArrayList<>();
-                if (dir == Direction.USES || dir == Direction.BOTH) {
-                    neighbors.addAll(nextUses(cur, scope));
-                }
-                if (dir == Direction.USED || dir == Direction.BOTH) {
-                    neighbors.addAll(nextUsed(cur, scope));
-                }
-                List<SmartPsiElementPointer<LSFMCPDeclaration>> next = new ArrayList<>();
-                for (LSFMCPDeclaration neighbor : neighbors) {
+                List<SmartPsiElementPointer<LSFMCPDeclaration>> nextPointers = new ArrayList<>();
+                for (LSFMCPDeclaration neighbor : next.apply(cur)) {
                     if (!visitedRelated.contains(neighbor))
-                        next.add(SmartPointerManager.createPointer(neighbor));
+                        nextPointers.add(SmartPointerManager.createPointer(neighbor));
                 }
-                return new RelatedStep(cur, next);
+                return new RelatedStep(cur, nextPointers);
             });
             if (step == null) return;
             // marked only when fully processed, so a cancelled node is not lost; a concurrent traversal may

@@ -362,7 +362,7 @@ class McpToolset : com.intellij.mcpserver.McpToolset {
     @McpDescription(description = "Find and inspect lsFusion elements. Results are prioritized (modules/classes > properties > actions > forms > others) and automatically truncated to a 'brief' (keeping key parts) to fit maxSymbols. If elements cannot be found (e.g. by name), search with minimal filters to explore.")
     @Suppress("unused")
     suspend fun findElements(
-        @McpDescription(description = "lsFusion module filter as CSV (comma-separated), e.g. `ModuleA, ModuleB`. A name that matches no lsFusion module in `scope` is an error.")
+        @McpDescription(description = "lsFusion module filter as CSV (comma-separated), e.g. `ModuleA, ModuleB`. Restricts the result only: `classes` and `relatedElements` are looked up in all of `scope`. A name that matches no lsFusion module in `scope` is an error.")
         modules: String? = null,
         @McpDescription(
             description = "Include required lsFusion modules for specified lsFusion modules (only if 'modules' is provided). Default: true."
@@ -385,11 +385,11 @@ class McpToolset : com.intellij.mcpserver.McpToolset {
         )
         elementTypes: String? = null,
         @McpDescription(
-            description = "Class filter as CSV (with namespace `MyNS.MyClass` or without `MyClass`). For property/action: matches parameter classes (best-effort). A name that matches no class in the search scope (`scope`, `modules`) is an error."
+            description = "Class filter as CSV (with namespace `MyNS.MyClass` or without `MyClass`). For property/action: matches parameter classes (best-effort). Looked up in all of `scope`, whatever `modules` is. A name that matches no class in `scope` is an error."
         )
         classes: String? = null,
         @McpDescription(
-            description = "Related elements filter (usage-graph traversal seeds) as CSV. Each item is either `type:name` (named element; a property or action name may carry its signature, e.g. `property:MyNS.myProp[MyNS.A,MyNS.B]`) or `location` (unnamed element). `location` format: `<module>(<line>:<col>)`, 1-based, e.g. `MyModule(10:5)`. An item that matches no element in the search scope (`scope`, `modules`) is an error."
+            description = "Related elements filter (usage-graph traversal seeds) as CSV. Each item is either `type:name` (named element; a property or action name may carry its signature, e.g. `property:MyNS.myProp[MyNS.A,MyNS.B]`) or `location` (unnamed element). `location` format: `<module>(<line>:<col>)`, 1-based, e.g. `MyModule(10:5)`. Looked up in all of `scope`, whatever `modules` is: with `modules`, the result is what of those modules the items use or are used by (e.g. which elements of B and C module A uses). An item that matches no element in `scope` is an error."
         )
         relatedElements: String? = null,
         @McpDescription(description = "Direction for ALL `relatedElements` seeds. Allowed values: `both`, `uses`, `used`. Default: `both`.")
