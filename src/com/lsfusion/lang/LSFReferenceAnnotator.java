@@ -87,17 +87,23 @@ public class LSFReferenceAnnotator extends LSFVisitor implements Annotator {
     };
 
     @Override
-    public synchronized void annotate(@NotNull PsiElement psiElement, AnnotationHolder holder) {
+    public void annotate(@NotNull PsiElement psiElement, AnnotationHolder holder) {
         if (psiElement instanceof LSFElement lsfElement && lsfElement.isInLibrarySources()) {
             return;
         }
 
-        myHolder = holder;
+        // The platform keeps one instance of an annotator and calls it from several threads at once, so the holder
+        // goes to a visitor of this call rather than to a field of the shared instance
+        LSFReferenceAnnotator visitor = new LSFReferenceAnnotator();
+        visitor.errorsSearchMode = errorsSearchMode;
+        visitor.warningsSearchMode = warningsSearchMode;
+        visitor.searchMessageConsumer = searchMessageConsumer;
+        visitor.myHolder = holder;
         try {
-            psiElement.accept(this);
-            LSFProblemsVisitor.visitDeprecations(psiElement, deprecationLiveSink);
+            psiElement.accept(visitor);
+            LSFProblemsVisitor.visitDeprecations(psiElement, visitor.deprecationLiveSink);
         } finally {
-            myHolder = null;
+            visitor.myHolder = null;
         }
     }
 

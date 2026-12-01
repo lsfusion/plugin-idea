@@ -18,6 +18,7 @@
             <li>Fixed <code>relatedElements</code> and <code>classes</code> declared outside <code>modules</code> in the <code>lsfusion_find_elements</code> MCP tool</li>
             <li>Faster search by name in the <code>lsfusion_find_elements</code> MCP tool</li>
             <li>Fixed the Design preview keeping every earlier build of a form in memory, along with the project after it was closed</li>
+            <li>lsFusion files highlighted at the same time, such as editors side by side, several open projects or background problem checks, are no longer annotated one at a time</li>
         </ul>
     ]]>
     </change-notes>

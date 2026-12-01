@@ -22,6 +22,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.regex.Matcher;
@@ -31,11 +32,12 @@ public class LSFResourceBundleUtils {
 
     private static final String googleTranslateApiKey = "googleTranslateApiKey";
 
-    private static final Map<GlobalSearchScope, ScopeData> scopeDataMap = new HashMap<>();
-    private static final Map<GlobalSearchScope, String> lsfStrLiteralsLanguageMap = new HashMap<>();
+    // Filled on demand by the annotator, which runs on several threads at once
+    private static final Map<GlobalSearchScope, ScopeData> scopeDataMap = new ConcurrentHashMap<>();
+    private static final Map<GlobalSearchScope, String> lsfStrLiteralsLanguageMap = new ConcurrentHashMap<>();
 
-    private static final Map<String, Map<String, String>> propertiesOrdinaryMap = new HashMap<>();
-    private static final Map<String, Map<String, String>> propertiesReverseMap = new HashMap<>();
+    private static final Map<String, Map<String, String>> propertiesOrdinaryMap = new ConcurrentHashMap<>();
+    private static final Map<String, Map<String, String>> propertiesReverseMap = new ConcurrentHashMap<>();
 
     public static ScopeData getScopeData(Module module, boolean moduleScopeOnly) {
         if(module != null) {
@@ -85,7 +87,7 @@ public class LSFResourceBundleUtils {
             String lsfStrLiteralsLanguage = noCache ? null : lsfStrLiteralsLanguageMap.get(scope);
             if (lsfStrLiteralsLanguage == null) {
                 lsfStrLiteralsLanguage = LSFFileUtils.getLsfStrLiteralsLanguage(LSFFileUtils.findFilesByPath(module, "lsfusion.properties"));
-                lsfStrLiteralsLanguageMap.put(scope, lsfStrLiteralsLanguage);
+                setLsfStrLiteralsLanguage(scope, lsfStrLiteralsLanguage);
             }
             return lsfStrLiteralsLanguage;
         } catch (Throwable t) {
@@ -93,8 +95,13 @@ public class LSFResourceBundleUtils {
         }
     }
 
+    // A concurrent map takes no null: no language drops the entry, as storing null did before
     public static void setLsfStrLiteralsLanguage(GlobalSearchScope scope, String value) {
-        lsfStrLiteralsLanguageMap.put(scope, value);
+        if (value != null) {
+            lsfStrLiteralsLanguageMap.put(scope, value);
+        } else {
+            lsfStrLiteralsLanguageMap.remove(scope);
+        }
     }
 
     public static void updateResourceBundleMaps(VirtualFile file) throws IOException {
