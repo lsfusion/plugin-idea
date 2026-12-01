@@ -465,6 +465,26 @@ public class MCPSearchUtils {
         return typesFullyStreamable;
     }
 
+    // A statement of any type matches the names by a global declaration inside it (see LSFMCPDeclaration.getNameDeclarations),
+    // and a META declaration has declarations of every kind, so the matching keys of all these indices lead to every
+    // statement a name matches. The elements inside META declarations are kept (unlike LSFGlobalResolver.getItemsFromIndex):
+    // they lead to their META statement, which matches by them
+    private static void submitNameTasks(Project project, GlobalSearchScope searchScope, List<NameFilter> nameFilters, Processor<LSFMCPDeclaration> processor, TaskSubmitter submit) {
+        for (GlobalDeclStubElementType<?, ?> declType : getNameDeclTypes(LSFMCPDeclaration.ElementType.META)) {
+            LSFStringStubIndex<? extends LSFGlobalDeclaration> index = declType.getGlobalIndex();
+            submit.submit(1, () -> readAction(project, () -> {
+                for (String key : index.getAllKeys(project)) {
+                    if (!ContainerUtil.exists(nameFilters, f -> f.matches(key)))
+                        continue;
+                    for (LSFGlobalDeclaration<?, ?> it : index.getElements(key, project, searchScope)) {
+                        if (!processStatement(it, processor))
+                            return; // stop this iteration
+                    }
+                }
+            }));
+        }
+    }
+
     // The statement getMCPDeclaration finds around a declaration of another kind if it is of the type, but through the
     // stub tree while the file is not loaded: most of these declarations are in statements of other types (events, for
     // example). Only stubbed elements are seen then, and the statements they name (see getNameDeclTypes) are stubbed
@@ -751,22 +771,26 @@ public class MCPSearchUtils {
             submitTypeTasks(project, searchScope, elementTypes, nameFilters, processor, submit);
             return;
         }
+        // Otherwise (no elementTypes, or a type without an index) the indices of every kind reach every statement a
+        // name matches (see submitNameTasks), so the word search and the other iterations are not needed either
+        if (!nameFilters.isEmpty()) {
+            submitNameTasks(project, searchScope, nameFilters, processor, submit);
+            return;
+        }
 
         // Track which blocks are fully streamable while assembling iterations.
-        // Name/code filters are considered fully streamable only if ALL matchers are "word-only" with length >= 3.
-        // Name/code-based iterations (only for word length >= 3)
-        boolean nameFullyStreamable = submitWordTasks(project, searchScope, nameFilters, processor, submit);
+        // Code filters are considered fully streamable only if ALL matchers are "word-only" with length >= 3.
+        // Code-based iterations (only for word length >= 3)
         boolean containsFullyStreamable = submitWordTasks(project, searchScope, containsFilters, processor, submit);
 
-        // Element-type iterations (only for index-backed types): the requested types or, without them, priorityTypes,
-        // matched by name when names are given
+        // Element-type iterations (only for index-backed types): the requested types or, without them, priorityTypes
         boolean typesFullyStreamable = submitTypeTasks(project, searchScope, elementTypes, nameFilters, processor, submit);
 
         // Classes-based iterations
         boolean classesFullyStreamable = submitClassTasks(project, searchScope, targets, processor, submit, isOnlyPropertiesClassesActions(elementTypes));
 
         // Per-file iterations (fallback) — run only if no block is fully streamable
-        if (!nameFullyStreamable && !containsFullyStreamable && !classesFullyStreamable && !typesFullyStreamable) {
+        if (!containsFullyStreamable && !classesFullyStreamable && !typesFullyStreamable) {
             submitFileTasks(project, searchScope, processor, submit);
         }
     }
