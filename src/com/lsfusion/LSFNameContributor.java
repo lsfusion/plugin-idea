@@ -19,6 +19,8 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.List;
+import java.util.function.Predicate;
 
 public abstract class LSFNameContributor implements ChooseByNameContributorEx {
 
@@ -57,7 +59,7 @@ public abstract class LSFNameContributor implements ChooseByNameContributorEx {
     public void processElementsWithName(@NotNull String name, @NotNull Processor<? super NavigationItem> processor, @NotNull FindSymbolParameters parameters) {
 
         for (LSFStringStubIndex index : getIndices()) {
-            Collection<NavigationItem> navigationItems = getItemsWithParamsFromIndex(index, name, parameters.getProject(), parameters.getSearchScope());
+            Collection<NavigationItem> navigationItems = getItemsFromIndex(index, name, parameters.getProject(), parameters.getSearchScope());
             for (NavigationItem itemsFromIndex : navigationItems) {
                 processor.process(itemsFromIndex);
             }
@@ -79,15 +81,11 @@ public abstract class LSFNameContributor implements ChooseByNameContributorEx {
         };
     }
 
-    protected Collection<NavigationItem> getItemsWithParamsFromIndex(LSFStringStubIndex index, String name, Project project, GlobalSearchScope scope) {
-        return getItemsFromIndex(index, name, project, scope);
-    }
-
-    protected boolean matches(String name, String pattern) {
-        MinusculeMatcher totalMatcher = NameUtil.buildMatcher(pattern).build();
-        if (totalMatcher.matches(name)) {
-            return true;
-        }
+    // Matches the names that match the pattern or the pattern without some of its last words. Built once for a pattern,
+    // as it is tried on many names
+    protected static Predicate<String> getMatcher(String pattern) {
+        List<MinusculeMatcher> matchers = new ArrayList<>();
+        matchers.add(NameUtil.buildMatcher(pattern).build());
 
         String[] words = pattern.split("(?=\\p{Upper})");
 
@@ -95,11 +93,15 @@ public abstract class LSFNameContributor implements ChooseByNameContributorEx {
         for (int i = words.length - 1; i > 0; i--) {
             String word = words[i];
             cutPattern = cutPattern.substring(0, cutPattern.lastIndexOf(word));
-            MinusculeMatcher matcher = NameUtil.buildMatcher(cutPattern).build();
-            if (matcher.matches(name)) {
-                return true;
-            }
+            matchers.add(NameUtil.buildMatcher(cutPattern).build());
         }
-        return false;
+        return name -> {
+            for (MinusculeMatcher matcher : matchers) {
+                if (matcher.matches(name)) {
+                    return true;
+                }
+            }
+            return false;
+        };
     }
 }
