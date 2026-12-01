@@ -189,7 +189,10 @@ public class MCPSearchUtils {
 
         final AtomicBoolean nonMatchingStatementsAdded = new AtomicBoolean(false);
         // 2) If still below minSymbols, append neighboring declarations (in-file PSI order) with full code.
-        if (!timeoutHit.get() && minSymbols > 0 && bestTotal < minSymbols && bestTotal < maxSymbols) {
+        // Not when nothing matched: there are no neighbors then, only unrelated declarations of the scope, and the
+        // caller would take them for an answer instead of learning that nothing matches.
+        boolean nothingMatched = Arrays.stream(state.statementsByPriority).allMatch(List::isEmpty);
+        if (!timeoutHit.get() && !nothingMatched && minSymbols > 0 && bestTotal < minSymbols && bestTotal < maxSymbols) {
             try {
                 // Neighbor fill ignores the original filter predicate by design; report this to the caller.
                 fillNeighborsUntilMinSymbols(bestStatements, best, bestTotal, searchScope, minSymbols, maxSymbols, deadlineMillis, nonMatchingStatementsAdded);

@@ -576,7 +576,7 @@ public abstract class McpBaseService extends RestService {
                                 .put("minimum", 0)
                                 .put("default", MCPSearchUtils.DEFAULT_MIN_SYMBOLS)
                                 .put("description",
-                                        "Best-effort minimum output size in JSON chars; server may append neighboring elements if too small (>= 0). Default: " + MCPSearchUtils.DEFAULT_MIN_SYMBOLS + "."))
+                                        "Best-effort minimum output size in JSON chars; if the found elements are smaller, the server may append neighboring elements that do not match the filters (meta `too small - non matching elements added`), but not when nothing matches (>= 0). Default: " + MCPSearchUtils.DEFAULT_MIN_SYMBOLS + "."))
                         .put("maxSymbols", new JSONObject()
                                 .put("type", "integer")
                                 .put("minimum", 1)
@@ -660,7 +660,7 @@ public abstract class McpBaseService extends RestService {
         return new JSONObject()
                 .put("name", TOOL_NAME)
                 .put("description",
-                        "Find and inspect lsFusion elements. Results are prioritized (modules/classes > properties > actions > forms > others) and automatically truncated to a 'brief' (keeping key parts) to fit maxSymbols. If elements cannot be found (e.g. by name), search with minimal filters to explore.")
+                        "Find and inspect lsFusion elements. Results are prioritized (modules/classes > properties > actions > forms > others) and automatically truncated to a 'brief' (keeping key parts) to fit maxSymbols. When nothing matches, `items` is empty: search with fewer filters to explore.")
                 .put("inputSchema", inputSchema)
                 .put("outputSchema", outputSchema);
     }

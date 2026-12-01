@@ -357,7 +357,7 @@ class McpToolset : com.intellij.mcpserver.McpToolset {
     }
 
     @McpTool(name = "lsfusion_find_elements")
-    @McpDescription(description = "Find and inspect lsFusion elements. Results are prioritized (modules/classes > properties > actions > forms > others) and automatically truncated to a 'brief' (keeping key parts) to fit maxSymbols. If elements cannot be found (e.g. by name), search with minimal filters to explore.")
+    @McpDescription(description = "Find and inspect lsFusion elements. Results are prioritized (modules/classes > properties > actions > forms > others) and automatically truncated to a 'brief' (keeping key parts) to fit maxSymbols. When nothing matches, `items` is empty: search with fewer filters to explore.")
     @Suppress("unused")
     suspend fun findElements(
         @McpDescription(description = "lsFusion module filter as CSV (comma-separated), e.g. `ModuleA, ModuleB`. Restricts the result only: `classes` and `relatedElements` are looked up in all of `scope`. A name that matches no lsFusion module in `scope` is an error.")
@@ -396,7 +396,7 @@ class McpToolset : com.intellij.mcpserver.McpToolset {
             description = "Additional filter objects of the same structure as the root. JSON array string (e.g. `[{\"names\":\"Foo\", \"modules\" : \"MyModule\"},{\"names\":\"Bar\"}]`). Results are merged (OR)."
         )
         moreFilters: String? = null,
-        @McpDescription(description = "Best-effort minimum output size in JSON chars; server may append neighboring elements if too small (>= 0). Default: ${MCPSearchUtils.DEFAULT_MIN_SYMBOLS}.")
+        @McpDescription(description = "Best-effort minimum output size in JSON chars; if the found elements are smaller, the server may append neighboring elements that do not match the filters (meta `too small - non matching elements added`), but not when nothing matches (>= 0). Default: ${MCPSearchUtils.DEFAULT_MIN_SYMBOLS}.")
         minSymbols: Int = MCPSearchUtils.DEFAULT_MIN_SYMBOLS,
         @McpDescription(description = "Hard cap for total output size in JSON chars (>= 1). Default: ${MCPSearchUtils.DEFAULT_MAX_SYMBOLS}.")
         maxSymbols: Int = MCPSearchUtils.DEFAULT_MAX_SYMBOLS,
