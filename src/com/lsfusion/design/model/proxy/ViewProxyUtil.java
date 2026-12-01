@@ -1,6 +1,5 @@
 package com.lsfusion.design.model.proxy;
 
-import com.intellij.util.containers.ContainerUtil;
 import com.lsfusion.design.model.FontInfo;
 import com.lsfusion.design.properties.ReflectionUtil;
 import com.lsfusion.design.properties.converters.FontInfoConverter;
@@ -9,16 +8,10 @@ import javax.swing.*;
 import java.beans.PropertyDescriptor;
 import java.lang.invoke.MethodType;
 import java.lang.reflect.Method;
-import java.util.Map;
 
 public class ViewProxyUtil {
-    private static final Map<Object, ViewProxy> viewProxies = ContainerUtil.createSoftMap();
-
     private static final Object NOT_CONVERTED = new Object();
 
-    /**
-     * not thread-safe
-     */
     public static void setObjectProperty(Object propertyReceiver, String propertyName, Object propertyValue) {
         if (propertyReceiver == null) {
             throw new RuntimeException("object is undefined");
@@ -97,12 +90,8 @@ public class ViewProxyUtil {
             return null;
         }
 
-        ViewProxy proxy = viewProxies.get(target);
-        if (proxy == null) {
-            proxy = ViewProxyFactory.getInstance().createViewProxy(target);
-            viewProxies.put(target, proxy);
-        }
-
-        return proxy;
+        // Not cached: a proxy holds nothing but its target, so a new one costs little, while a map keyed by the target
+        // never drops an entry, as the proxy in it refers to its own key
+        return ViewProxyFactory.getInstance().createViewProxy(target);
     }
 }
