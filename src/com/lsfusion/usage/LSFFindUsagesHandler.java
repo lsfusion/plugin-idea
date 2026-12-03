@@ -6,10 +6,15 @@ import com.intellij.find.findUsages.FindUsagesOptions;
 import com.intellij.openapi.actionSystem.DataContext;
 import com.intellij.openapi.actionSystem.ex.ActionUtil;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ReadAction;
+import com.intellij.openapi.application.ReadActionProcessor;
 import com.intellij.openapi.util.Computable;
+import com.intellij.openapi.util.Pair;
 import com.intellij.psi.PsiElement;
+import com.intellij.psi.PsiReference;
 import com.intellij.psi.search.LocalSearchScope;
 import com.intellij.psi.search.PsiSearchHelper;
+import com.intellij.psi.search.SearchScope;
 import com.intellij.psi.search.searches.ReferencesSearch;
 import com.intellij.psi.util.PsiTreeUtil;
 import com.intellij.usageView.UsageInfo;
@@ -97,15 +102,21 @@ public class LSFFindUsagesHandler extends FindUsagesHandler {
         return ApplicationManager.getApplication().runReadAction((Computable<T>) () -> PsiTreeUtil.getParentOfType(element, declClass));
     }
 
+    // The search takes a read action for each file it looks into, as FindUsagesHandlerBase lets it: held across the
+    // whole search, one would keep every edit waiting until the search is over
     private void referencesSearch(Processor<? super UsageInfo> processor, LSFDeclaration declaration) {
         if(declaration != null) {
-            LSFId identifier = declaration.getNameIdentifier();
-            if (identifier != null) {
-                ApplicationManager.getApplication().runReadAction(() -> {
-                    ReferencesSearch.search(identifier, declaration.getUseScope()).forEach(psiReference -> {
+            Pair<LSFId, SearchScope> target = ReadAction.compute(() -> {
+                LSFId identifier = declaration.getNameIdentifier();
+                return identifier != null ? Pair.create(identifier, declaration.getUseScope()) : null;
+            });
+            if (target != null) {
+                ReferencesSearch.search(target.first, target.second).forEach(new ReadActionProcessor<>() {
+                    @Override
+                    public boolean processInReadAction(PsiReference psiReference) {
                         processor.process(new UsageInfo(psiReference));
                         return true;
-                    });
+                    }
                 });
             }
         }
