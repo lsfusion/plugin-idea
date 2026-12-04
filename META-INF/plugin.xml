@@ -23,6 +23,7 @@
             <li>Fixed Go to Symbol sometimes leaving out LSF properties and actions, or listing those of another open project, when searches overlapped, and keeping the found properties and actions in memory, along with their project, until the next search</li>
             <li>The <code>showCalculateStatistics</code> option of a toolbar in <code>DESIGN</code> is recognized, and the design preview shows its button</li>
             <li>Find Usages of a form, a navigator element, a parameter or a property on a form no longer keeps typing and saving waiting until the search is over</li>
+            <li>Completion in <code>DESIGN</code> offers only the properties of the component being set up, such as a property, a container or a toolbar, and no longer those the editor then marks as <code>Can't resolve property</code></li>
         </ul>
     ]]>
     </change-notes>

@@ -112,10 +112,12 @@ public class ASTCompletionContributor extends CompletionContributor {
     @Nullable
     public static Class<?> resolveDesignComponentClass(@NotNull LSFSetObjectPropertyStatement statement) {
         LSFComponentBody body = PsiTreeUtil.getParentOfType(statement, LSFComponentBody.class);
-        if (body == null) {
-            return null;
-        }
-        PsiElement owner = body.getParent();
+        return body != null ? resolveComponentBodyOwnerClass(body.getParent()) : null;
+    }
+
+    // The class of the component that the statement owning a component body sets up
+    @Nullable
+    private static Class<?> resolveComponentBodyOwnerClass(PsiElement owner) {
         if (owner instanceof LSFNewComponentStatement || owner instanceof LSFDesignStatement) {
             return ContainerView.class;
         }
@@ -793,7 +795,15 @@ public class ASTCompletionContributor extends CompletionContributor {
         private boolean completeDesignProperties() {
             Frame frame = getLastFrameOfType(null, DESIGN_STATEMENT);
             if (frame != null) {
-                for (String designProperty : DESIGN_PROPERTIES.keySet()) {
+                // the properties of the component whose body it is, as LSFReferenceAnnotator checks them by its class,
+                // or all of them when the class is not known, as when the text is not parsed into that statement yet
+                Frame owner = getLastFrameOfType(null, DESIGN_STATEMENT, NEW_COMPONENT_STATEMENT, MOVE_COMPONENT_STATEMENT, SETUP_COMPONENT_STATEMENT);
+                PsiElement ownerPsi = getPsiOfTypeForFrame(owner, getPsiElementClassByType(owner.type));
+                // an enclosing statement of the same kind is found instead when the statement is not parsed yet
+                Class<?> componentClass = ownerPsi != null && ownerPsi.getTextRange().getStartOffset() == getOriginalFrameOffset(owner)
+                        ? resolveComponentBodyOwnerClass(ownerPsi) : null;
+                Map<String, Class> properties = componentClass != null ? DESIGN_PROPERTIES_BY_TYPE.get(componentClass) : null;
+                for (String designProperty : (properties != null ? properties : DESIGN_PROPERTIES).keySet()) {
                     addLookupElement(createLookupElement(designProperty, DESIGN_PRIORITY, true, null));
                 }
                 return true;
