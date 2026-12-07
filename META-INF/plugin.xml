@@ -25,6 +25,7 @@
             <li>Find Usages of a form, a navigator element, a parameter or a property on a form no longer keeps typing and saving waiting until the search is over</li>
             <li>Completion in <code>DESIGN</code> offers only the properties of the component being set up, such as a property, a container or a toolbar, and no longer those the editor then marks as <code>Can't resolve property</code></li>
             <li>The class diagram of the LSF Dependencies tool window is no longer rebuilt on every switch of the editor tab while the tool window is hidden or shows another tab, and is brought up to date once it is shown</li>
+            <li>The MCP tools that the plugin passes on to the lsFusion documentation server (<code>lsfusion_retrieve_docs</code>, <code>lsfusion_get_guidance</code>, <code>lsfusion_report_feedback</code>) no longer return another call's answer, or none, when an agent calls them in parallel</li>
         </ul>
     ]]>
     </change-notes>

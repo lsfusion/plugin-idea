@@ -6,6 +6,7 @@ import com.intellij.openapi.application.ApplicationInfo
 import com.intellij.util.io.HttpRequests
 import org.json.JSONObject
 import java.net.HttpURLConnection
+import java.util.concurrent.atomic.AtomicLong
 
 object RemoteMcpClient {
     // `via` names the access path to the center: it gives each path its own first get_guidance answer.
@@ -30,6 +31,10 @@ object RemoteMcpClient {
     // `instructions` of the center's initialize answer for the current session.
     @Volatile
     private var upstreamInstructions: String? = null
+
+    // JSON-RPC ids of the requests to the center. The MCP SDK routes a session's answers by request id, so parallel
+    // calls in one session that share an id get each other's answer, or none; every request takes a fresh one.
+    private val requestIds = AtomicLong()
 
     private fun extractJsonFromSseOrPlain(body: String): String {
         val idx = body.indexOf("data:")
@@ -151,7 +156,7 @@ object RemoteMcpClient {
 
             val requestBody = JSONObject()
                 .put("jsonrpc", "2.0")
-                .put("id", 1)
+                .put("id", requestIds.incrementAndGet())
                 .put("method", "initialize")
                 .put(
                     "params",
@@ -230,7 +235,7 @@ object RemoteMcpClient {
     ): String {
         val requestBody = JSONObject()
             .put("jsonrpc", "2.0")
-            .put("id", 1)
+            .put("id", requestIds.incrementAndGet())
             .put("method", "tools/call")
             .put(
                 "params",
