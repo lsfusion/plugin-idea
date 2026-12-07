@@ -7,7 +7,9 @@ import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.fileEditor.FileEditorManagerEvent;
 import com.intellij.openapi.fileEditor.FileEditorManagerListener;
 import com.intellij.openapi.progress.ProgressIndicator;
+import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.progress.Task;
+import com.intellij.openapi.progress.impl.BackgroundableProcessIndicator;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.DialogWrapper;
 import com.intellij.openapi.util.Disposer;
@@ -28,6 +30,7 @@ import org.jetbrains.annotations.Nullable;
 
 import javax.swing.*;
 import java.awt.*;
+import java.awt.event.HierarchyEvent;
 import java.util.*;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
@@ -88,13 +91,32 @@ public class UMLDiagramView implements Disposable {
 
         updateDiagram();
 
+        // The subscription lives from the first opening of the tool window until the project is closed, also while the
+        // tool window is hidden or shows another tab: an editor switch rebuilds only a diagram on screen, and one that
+        // missed a switch is rebuilt once it is shown again
         project.getMessageBus().connect(this).subscribe(FileEditorManagerListener.FILE_EDITOR_MANAGER, new FileEditorManagerListener() {
             @Override
             public void selectionChanged(@NotNull FileEditorManagerEvent event) {
-                updateDiagram();
+                if (mainPanel.isShowing())
+                    updateDiagram();
+                else
+                    stale = true;
+            }
+        });
+        mainPanel.addHierarchyListener(e -> {
+            if ((e.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0 && mainPanel.isShowing() && stale) {
+                // later: selecting the Class Diagram tab rebuilds the diagram anyway (redraw), right after this event
+                ApplicationManager.getApplication().invokeLater(() -> {
+                    if (stale && mainPanel.isShowing())
+                        updateDiagram();
+                });
             }
         });
     }
+
+    // the editor selected changed while the diagram was off screen; touched on the EDT only
+    private boolean stale;
+    private @Nullable ProgressIndicator updating;
 
     @Override
     public void dispose() {
@@ -115,12 +137,18 @@ public class UMLDiagramView implements Disposable {
         if (browser == null) {
             return;
         }
-        new Task.Backgroundable(project, "Updating UML Diagram", true) {
+        stale = false;
+        zoomLevel = 1;
+        // the update for an editor selected earlier is of no use anymore, and finished after this one it would show its diagram
+        if (updating != null) {
+            updating.cancel();
+        }
+        Task.Backgroundable task = new Task.Backgroundable(project, "Updating UML Diagram", true) {
             @Override
             public void run(@NotNull ProgressIndicator progressIndicator) {
                 ApplicationManager.getApplication().runReadAction(() -> {
-                    zoomLevel = 1;
                     String uml = generateUML();
+                    progressIndicator.checkCanceled();
                     browser.loadHTML(uml != null ? ("<!DOCTYPE html>\n" +
                             "<html>\n" +
                             "<head>\n" +
@@ -152,7 +180,9 @@ public class UMLDiagramView implements Disposable {
                             "</html>") : "");
                 });
             }
-        }.queue();
+        };
+        updating = new BackgroundableProcessIndicator(task);
+        ProgressManager.getInstance().runProcessWithProgressAsynchronously(task, updating);
     }
 
     private void export() {
@@ -173,6 +203,7 @@ public class UMLDiagramView implements Disposable {
 
                 for (LSFFile moduleFile : getModuleFiles((LSFFile) file, requiredCheckBox.isSelected(), new LinkedHashSet<>())) {
                     for (PsiElement child : (moduleFile).getStatements()) {
+                        ProgressManager.checkCanceled();
                         if (child instanceof LSFClassStatementImpl cls) {
                             if (!cls.isInMetaDecl()) {
                                 String className = cls.getClassName();
