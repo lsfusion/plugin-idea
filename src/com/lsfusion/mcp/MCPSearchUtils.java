@@ -109,9 +109,10 @@ public class MCPSearchUtils {
         private final @NotNull JSONObject json;
         private final int jsonSize;
 
-        private SelectedStatement(@NotNull LSFMCPDeclaration decl, GlobalSearchScope searchScope) {
+        // extendsScope is `scope`, not narrowed by `modules` (see Filter)
+        private SelectedStatement(@NotNull LSFMCPDeclaration decl, GlobalSearchScope extendsScope) {
             this.decl = decl;
-            this.withExtends = getElementWithExtends(decl, searchScope);
+            this.withExtends = getElementWithExtends(decl, extendsScope);
             this.json = getJsonFromStatement(this, 1);
             this.jsonSize = this.json.toString().length();
         }
@@ -167,7 +168,7 @@ public class MCPSearchUtils {
         List<String> errors = Collections.synchronizedList(new ArrayList<>());
         AtomicBoolean timeoutHit = new AtomicBoolean(false);
 
-        GlobalSearchScope searchScope = searchElements(project, query, state, searchBudgetMillis, timeoutHit, errors);
+        List<Filter> filters = searchElements(project, query, state, searchBudgetMillis, timeoutHit, errors);
 
         List<SelectedStatement> bestStatements = new ArrayList<>();
         JSONArray best = sortAndTruncate(state.statementsByPriority, maxSymbols, bestStatements);
@@ -195,7 +196,10 @@ public class MCPSearchUtils {
         if (!timeoutHit.get() && !nothingMatched && minSymbols > 0 && bestTotal < minSymbols && bestTotal < maxSymbols) {
             try {
                 // Neighbor fill ignores the original filter predicate by design; report this to the caller.
-                fillNeighborsUntilMinSymbols(bestStatements, best, bestTotal, searchScope, minSymbols, maxSymbols, deadlineMillis, nonMatchingStatementsAdded);
+                fillNeighborsUntilMinSymbols(bestStatements, best, bestTotal,
+                        GlobalSearchScope.union(ContainerUtil.map(filters, Filter::searchScope)),
+                        GlobalSearchScope.union(ContainerUtil.map(filters, Filter::baseScope)),
+                        minSymbols, maxSymbols, deadlineMillis, nonMatchingStatementsAdded);
             } catch (Throwable t) {
                 handleError(t, "Error filling neighbors", errors);
             }
@@ -212,7 +216,7 @@ public class MCPSearchUtils {
         }
     }
 
-    private static @NotNull GlobalSearchScope searchElements(@NotNull Project project, @NotNull JSONObject query, SearchState state, long searchBudgetMillis, AtomicBoolean timeoutHit, List<String> errors) {
+    private static @NotNull List<Filter> searchElements(@NotNull Project project, @NotNull JSONObject query, SearchState state, long searchBudgetMillis, AtomicBoolean timeoutHit, List<String> errors) {
         // An invalid query fails before the executor is created: after a throw nothing would shut it down, and the
         // tasks of the filters before the invalid one would keep running
         List<String> problems = new ArrayList<>();
@@ -248,7 +252,7 @@ public class MCPSearchUtils {
         // Wait for all tasks to complete (but keep a reserve for post-processing)
         awaitAll.run();
 
-        return GlobalSearchScope.union(ContainerUtil.map(filters, Filter::searchScope));
+        return filters;
     }
 
     private static JSONArray sortAndTruncate(List<SelectedStatement>[] state, int maxSymbols, List<SelectedStatement> bestStatements) {
@@ -293,7 +297,7 @@ public class MCPSearchUtils {
     }
 
     // selected - the statements already in the result, null if the query has a single filter object
-    private static Processor<LSFMCPDeclaration> createSearchProcessor(SearchState state, @Nullable Set<LSFMCPDeclaration> selected, List<NameFilter> nameFilters, List<NameFilter> containsFilters, Set<LSFMCPDeclaration.ElementType> elementTypes, QueryTargets targets, GlobalSearchScope searchScope) {
+    private static Processor<LSFMCPDeclaration> createSearchProcessor(SearchState state, @Nullable Set<LSFMCPDeclaration> selected, List<NameFilter> nameFilters, List<NameFilter> containsFilters, Set<LSFMCPDeclaration.ElementType> elementTypes, QueryTargets targets, GlobalSearchScope searchScope, GlobalSearchScope extendsScope) {
         // Per filter object: a statement another filter object rejected can match this one
         Set<LSFMCPDeclaration> seen = Collections.newSetFromMap(new ConcurrentHashMap<>());
         return st -> {
@@ -311,7 +315,7 @@ public class MCPSearchUtils {
             SelectedStatement selSt;
             try {
                 selSt = matchesAllFilters(st, nameFilters, containsFilters, elementTypes, targets.getClasses(), searchScope)
-                        ? new SelectedStatement(st, searchScope) : null;
+                        ? new SelectedStatement(st, extendsScope) : null;
             } catch (RuntimeException | Error e) {
                 seen.remove(st); // read action cancelled by a write action - the restarted task has to process st again
                 throw e;
@@ -674,7 +678,8 @@ public class MCPSearchUtils {
     // `scope`, searchScope is `scope` narrowed by `modules` (the same object without `modules`), which restricts the
     // result only: classes and related elements are resolved in all of `scope`, since a related element is usually
     // declared outside `modules` (which elements of B and C does A use), and the related traversal follows references
-    // there too.
+    // there too. The extensions of a found element (`+=` implementations of an `ABSTRACT`, `EXTEND`s) are looked up in
+    // all of `scope` too: they usually lie in the modules that require the element's module, outside `modules`.
     private record Filter(GlobalSearchScope searchScope,
                           GlobalSearchScope baseScope,
                           List<NameFilter> nameFilters,
@@ -739,7 +744,7 @@ public class MCPSearchUtils {
         QueryTargets targets = filter.targets();
 
         // Shared processor that applies all filters and returns false to stop the current iteration
-        final Processor<LSFMCPDeclaration> processor = createSearchProcessor(state, selected, nameFilters, containsFilters, elementTypes, targets, searchScope);
+        final Processor<LSFMCPDeclaration> processor = createSearchProcessor(state, selected, nameFilters, containsFilters, elementTypes, targets, searchScope, filter.baseScope());
 
         // The related traversal reaches every related statement, and the processor has no check of its own for them
         // (see submitRelatedTasks): another iteration would only bring statements to reject
@@ -801,6 +806,7 @@ public class MCPSearchUtils {
                                                      @NotNull JSONArray selectedJson,
                                                      int selectedLen,
                                                      @NotNull GlobalSearchScope searchScope,
+                                                     @NotNull GlobalSearchScope extendsScope,
                                                      int minSymbols,
                                                      int maxSymbols,
                                                      long deadlineMillis,
@@ -872,7 +878,7 @@ public class MCPSearchUtils {
                     continue;
                 }
 
-                JSONObject json = getJsonFromStatement(cand, searchScope);
+                JSONObject json = getJsonFromStatement(cand, extendsScope);
                 totalLen += json.toString().length();
                 if (totalLen > maxSymbols)
                     return;
@@ -892,7 +898,7 @@ public class MCPSearchUtils {
 
                 for (LSFMCPDeclaration cand : LSFMCPDeclaration.getMCPDeclarationsInFileOrder(file)) {
                     if (isTimedOut(deadlineMillis)) return;
-                    JSONObject json = getJsonFromStatement(cand, searchScope);
+                    JSONObject json = getJsonFromStatement(cand, extendsScope);
                     totalLen += json.toString().length();
                     if (totalLen > maxSymbols)
                         return;
@@ -1285,8 +1291,8 @@ public class MCPSearchUtils {
     }
 
     private static @NotNull JSONObject getJsonFromStatement(LSFMCPDeclaration stmt,
-                                                            GlobalSearchScope searchScope) {
-        return getJsonFromStatement(new SelectedStatement(stmt, searchScope), MCPSearchUtils.FULL_TEXT_SHORT_CODE_FACTOR);
+                                                            GlobalSearchScope extendsScope) {
+        return getJsonFromStatement(new SelectedStatement(stmt, extendsScope), MCPSearchUtils.FULL_TEXT_SHORT_CODE_FACTOR);
     }
 
     private static @NotNull JSONObject getJsonFromStatement(SelectedStatement selSt,

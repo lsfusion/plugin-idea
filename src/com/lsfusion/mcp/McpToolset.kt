@@ -60,14 +60,14 @@ data class FindElementItem(
     @property:McpDescription(description = "Stack of enclosing `META` blocks for the main statement (headers), from nearest to farthest.")
     val metacodeStack: List<String>? = null,
 
-    /** Code fragments for `EXTEND`-ed declarations (without `type`/`name`). */
-    @property:McpDescription(description = "Code fragments for `EXTEND`-ed declarations of the same element. Each entry contains its own `location`, `code`, and `metacodeStack`.")
+    /** Code fragments of the element's extensions (without `type`/`name`). */
+    @property:McpDescription(description = "Extensions of the element, each with its own `location`, `code` and `metacodeStack`: the implementations of an `ABSTRACT` property or action (`+=`, `ACTION+`), `EXTEND` statements and form `DESIGN`s. Looked up in all of `scope`, also outside `modules`.")
     val extends: List<FindElementCodePart>? = null,
 )
 
 @Serializable
 data class FindElementsResult(
-    @property:McpDescription(description = "Found elements (each item represents one declaration plus optional `EXTEND` fragments).")
+    @property:McpDescription(description = "Found elements (each item represents one declaration plus its extensions in `extends`).")
     val items: List<FindElementItem>,
     @property:McpDescription(description = "Optional single-line meta reason (e.g. `too long - timeout hit`, `too large - max symbols hit`, `too small - non matching elements added`).")
     val meta: String? = null,
@@ -357,7 +357,7 @@ class McpToolset : com.intellij.mcpserver.McpToolset {
     }
 
     @McpTool(name = "lsfusion_find_elements")
-    @McpDescription(description = "Find and inspect lsFusion elements. Results are prioritized (modules/classes > properties > actions > forms > others) and automatically truncated to a 'brief' (keeping key parts) to fit maxSymbols. When nothing matches, `items` is empty: search with fewer filters to explore.")
+    @McpDescription(description = "Find and inspect lsFusion elements. Results are prioritized (modules/classes > properties > actions > forms > others) and automatically truncated to a 'brief' (keeping key parts) to fit maxSymbols. When nothing matches, `items` is empty: search with fewer filters to explore. A found `ABSTRACT` property or action comes with all its implementations in `extends`: they are looked up in all of `scope`, also outside `modules`.")
     @Suppress("unused")
     suspend fun findElements(
         @McpDescription(description = "lsFusion module filter as CSV (comma-separated), e.g. `ModuleA, ModuleB`. Restricts the result only: `classes` and `relatedElements` are looked up in all of `scope`. A name that matches no lsFusion module in `scope` is an error.")
