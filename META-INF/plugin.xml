@@ -26,6 +26,7 @@
             <li>Completion in <code>DESIGN</code> offers only the properties of the component being set up, such as a property, a container or a toolbar, and no longer those the editor then marks as <code>Can't resolve property</code></li>
             <li>The class diagram of the LSF Dependencies tool window is no longer rebuilt on every switch of the editor tab while the tool window is hidden or shows another tab, and is brought up to date once it is shown</li>
             <li>The MCP tools that the plugin passes on to the lsFusion documentation server (<code>lsfusion_retrieve_docs</code>, <code>lsfusion_get_guidance</code>, <code>lsfusion_report_feedback</code>) no longer return another call's answer, or none, when an agent calls them in parallel</li>
+            <li>Fixed the Jasper Reports tab of the Design tool window: <code>Edit Report</code> and <code>Delete Report</code> no longer report an IDE error, the report files <code>Delete Report</code> removes are no longer still found until the IDE notices them gone, and its buttons, messages and delete confirmation are no longer updated from a background thread</li>
         </ul>
     ]]>
     </change-notes>

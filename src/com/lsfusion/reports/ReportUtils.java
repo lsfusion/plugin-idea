@@ -1,5 +1,6 @@
 package com.lsfusion.reports;
 
+import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.PsiElement;
@@ -59,7 +60,8 @@ public class ReportUtils {
     public static List<PsiFile> findReportFiles(LSFFormDeclaration decl, LSFLocalSearchScope declScope) {
         List<PsiFile> files = new ArrayList<>();
         if (decl != null) {
-            Project project = decl.getProject();
+            // the Jasper Reports tab of the Design tool window calls this from a background task, with no read action
+            Project project = ReadAction.compute(decl::getProject);
             DumbService.getInstance(project).runReadActionInSmartMode(() -> {
                 findReportFiles(decl, declScope, reportName -> {
                     final GlobalSearchScope scope = ProjectScope.getAllScope(project);
