@@ -4,8 +4,8 @@ import com.intellij.execution.actions.ConfigurationContext;
 import com.intellij.ide.DataManager;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.actionSystem.*;
-import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
+import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.progress.ProgressIndicator;
@@ -21,6 +21,7 @@ import com.intellij.psi.PsiFile;
 import com.intellij.psi.PsiTreeChangeEvent;
 import com.intellij.psi.util.PsiTreeUtil;
 import com.intellij.ui.components.JBTabbedPane;
+import com.intellij.util.concurrency.AppExecutorUtil;
 import com.lsfusion.lang.psi.LSFDesignStatement;
 import com.lsfusion.lang.psi.LSFFile;
 import com.lsfusion.lang.psi.LSFLocalSearchScope;
@@ -30,6 +31,7 @@ import com.lsfusion.lang.psi.extend.LSFFormExtend;
 import com.lsfusion.lang.psi.impl.LSFFormStatementImpl;
 import com.lsfusion.util.BaseUtils;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.concurrency.CancellablePromise;
 
 import javax.swing.*;
 import java.awt.*;
@@ -43,6 +45,7 @@ public class DesignView extends JBTabbedPane implements Disposable {
     private ReportsPanel reportsPanel;
 
     private final TimerListener timerListener;
+    private CancellablePromise<TargetForm> readingForm;
 
     private LSFFormDeclaration currentForm;
     private LSFModuleDeclaration currentModule;
@@ -124,50 +127,41 @@ public class DesignView extends JBTabbedPane implements Disposable {
         final DataContext dataContext = DataManager.getInstance().getDataContext(owner);
         if (CommonDataKeys.PROJECT.getData(dataContext) != project) return;
 
+        // the form of an earlier tick is still being read: while the project is indexed it waits for the end of the
+        // indexing, and every tick would add one more
+        if (readingForm != null && !readingForm.isDone()) return;
+
         final boolean viewHasFocus = hasFocus();
 
-        new Task.Backgroundable(project, "Reading form") {
-            PsiElement targetElement;
-            TargetForm targetForm;
-            VirtualFile[] files;
-            PsiFile containingFile;
-
-            @Override
-            public void onSuccess() {
-                try {
-                    if (files != null && files.length == 1 && targetForm != null && targetForm.form != null) {
-                        String formName = targetForm.form.getDeclName();
-                        if (formName != null) {
-                            // Slow operations are prohibited on EDT
-                            if (containingFile instanceof LSFFile) {
-                                targetForm.module = ((LSFFile) containingFile).getModuleDeclaration();
-                            }
-                            if (targetForm.module != null &&
-                                    // additional check to avoid reading the aggregate form and comparing it later
-                                    (currentForm != targetForm.form || currentModule != targetForm.module)) {
-                                formUnderCaretChanged(targetForm);
-                            }
+        // A non-blocking read action, not a background task: it shows no progress in the status bar twice a second,
+        // gives way to writes, and waits for the end of indexing without holding a thread
+        readingForm = ReadAction.nonBlocking(() -> {
+                    // Resolve off the EDT: ConfigurationContext.getFromContext() resolves the module for the file
+                    // via the workspace index (a slow operation prohibited on the EDT). The data context is a
+                    // pre-cached snapshot, so its slow rules can be computed here on a background thread.
+                    PsiElement targetElement = ConfigurationContext.getFromContext(dataContext, ActionPlaces.UNKNOWN).getPsiLocation();
+                    VirtualFile[] files = viewHasFocus ? null : CommonDataKeys.VIRTUAL_FILE_ARRAY.getData(dataContext);
+                    if (files == null || files.length != 1) {
+                        return null;
+                    }
+                    TargetForm targetForm = getTargetForm(project, targetElement);
+                    if (targetForm == null || targetForm.form == null || targetForm.form.getDeclName() == null || targetForm.module == null) {
+                        return null;
+                    }
+                    return targetForm;
+                })
+                .inSmartMode(project)
+                .expireWith(this)
+                .finishOnUiThread(ModalityState.defaultModalityState(), targetForm -> {
+                    try {
+                        // additional check to avoid reading the aggregate form and comparing it later
+                        if (targetForm != null && (currentForm != targetForm.form || currentModule != targetForm.module)) {
+                            formUnderCaretChanged(targetForm);
                         }
+                    } catch (Exception ignored) {
                     }
-                } catch (Exception ignored) {
-                }
-            }
-
-            @Override
-            public void run(@NotNull ProgressIndicator indicator) {
-                // Resolve off the EDT: ConfigurationContext.getFromContext() resolves the module for the file
-                // via the workspace index (a slow operation prohibited on the EDT). The data context is a
-                // pre-cached snapshot, so its slow rules can be computed here on this background thread.
-                ApplicationManager.getApplication().runReadAction(() -> {
-                    targetElement = ConfigurationContext.getFromContext(dataContext, ActionPlaces.UNKNOWN).getPsiLocation();
-                    files = viewHasFocus ? null : CommonDataKeys.VIRTUAL_FILE_ARRAY.getData(dataContext);
-                    if (targetElement != null) {
-                        containingFile = targetElement.getContainingFile();
-                    }
-                });
-                targetForm = getTargetForm(project, targetElement);
-            }
-        }.queue();
+                })
+                .submit(AppExecutorUtil.getAppExecutorService());
     }
     
     public static TargetForm getTargetForm(Project project, PsiElement targetElement) {

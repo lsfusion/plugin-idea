@@ -7,6 +7,7 @@ import com.intellij.openapi.actionSystem.*;
 import com.intellij.openapi.actionSystem.ex.CheckboxAction;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
+import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.module.Module;
@@ -15,7 +16,6 @@ import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.popup.JBPopupFactory;
-import com.intellij.openapi.util.Computable;
 import com.intellij.openapi.util.NlsContexts;
 import com.intellij.openapi.util.Pair;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -28,6 +28,7 @@ import com.intellij.ui.SearchTextField;
 import com.intellij.ui.components.JBScrollPane;
 import com.intellij.ui.components.panels.VerticalLayout;
 import com.intellij.ui.content.Content;
+import com.intellij.util.concurrency.AppExecutorUtil;
 import com.jgraph.layout.JGraphFacade;
 import com.jgraph.layout.JGraphLayout;
 import com.jgraph.layout.graph.JGraphSimpleLayout;
@@ -45,6 +46,8 @@ import com.lsfusion.design.ui.FlexPanel;
 import com.lsfusion.util.BaseUtils;
 import com.lsfusion.util.LSFFileUtils;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.concurrency.CancellablePromise;
+import org.jetbrains.concurrency.Promise;
 import org.jgraph.JGraph;
 import org.jgraph.graph.AttributeMap;
 import org.jgraph.graph.DefaultGraphCell;
@@ -61,6 +64,7 @@ import java.awt.event.*;
 import java.util.List;
 import java.util.Timer;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -112,6 +116,8 @@ public abstract class DependenciesView extends JPanel implements Disposable {
     protected double latestScale = 1;
 
     private final TimerListener timerListener;
+    // the lookups of the element under the caret not finished yet, their consumers included
+    private final Set<CancellablePromise<PsiElement>> lookups = ConcurrentHashMap.newKeySet();
     private final Timer offscreenReleaseTimer = new Timer("lsFusion.DependenciesView.offscreenRelease", true);
 
     public DependenciesView(String title, Project project, final ToolWindowEx toolWindow, boolean showTargetField) {
@@ -128,18 +134,16 @@ public abstract class DependenciesView extends JPanel implements Disposable {
                 return ModalityState.stateForComponent(toolWindow.getComponent());
             }
 
+            // On the EDT, where the timer calls it: it reads the focus and the selected editor. A tick is skipped while
+            // the element under the caret is still being looked up for an earlier one, so that the lookups, which wait
+            // for the end of indexing, do not pile up.
             @Override
             public void run() {
-                if (toolWindow.isVisible() && isVisible()) {
-                    new Task.Backgroundable(project, "Updating diagram") {
-                        @Override
-                        public void run(@NotNull ProgressIndicator indicator) {
-                            checkUpdate();
-                            if (showPathToElement() && showDeclPath) {
-                                findAndColorPath();
-                            }
-                        }
-                    }.queue();
+                if (toolWindow.isVisible() && isVisible() && lookups.isEmpty()) {
+                    checkUpdate();
+                    if (showPathToElement() && showDeclPath) {
+                        findAndColorPath();
+                    }
                 }
             }
         };
@@ -363,16 +367,14 @@ public abstract class DependenciesView extends JPanel implements Disposable {
             return;
         }
 
-        ApplicationManager.getApplication().invokeLater(() -> {
-            final DataContext dataContext = DataManager.getInstance().getDataContext(owner);
-            if (CommonDataKeys.PROJECT.getData(dataContext) != project) return;
+        final DataContext dataContext = DataManager.getInstance().getDataContext(owner);
+        if (CommonDataKeys.PROJECT.getData(dataContext) != project) return;
 
-            final VirtualFile[] files = hasFocus() ? null : CommonDataKeys.VIRTUAL_FILE_ARRAY.getData(dataContext);
+        final VirtualFile[] files = hasFocus() ? null : CommonDataKeys.VIRTUAL_FILE_ARRAY.getData(dataContext);
 
-            if (files != null && files.length == 1) {
-                redraw();
-            }
-        });
+        if (files != null && files.length == 1) {
+            redraw();
+        }
     }
 
     public void redraw() {
@@ -881,13 +883,24 @@ public abstract class DependenciesView extends JPanel implements Disposable {
     public void getTargetEditorPsiElement(Editor editor, Consumer<PsiElement> elementConsumer, boolean skipSameEditor) {
         ApplicationManager.getApplication().invokeLater(() -> {
             DataContext dataContext = DataManager.getInstance().getDataContext(editor.getComponent());
-            new Task.Backgroundable(project, "Getting target PSI element") {
-                @Override
-                public void run(@NotNull ProgressIndicator indicator) {
-                    PsiElement psiLocation = ApplicationManager.getApplication().runReadAction((Computable<ConfigurationContext>) () -> ConfigurationContext.getFromContext(dataContext, ActionPlaces.UNKNOWN)).getPsiLocation();
-                    elementConsumer.accept(psiLocation);
+            // A non-blocking read action, not a background task: the timer looks the element up twice a second, and a
+            // task shows its progress in the status bar every time. In smart mode, as the consumers read the element
+            // in it: a lookup during indexing waits for its end without holding a thread. The consumer runs off the
+            // EDT, as in a task.
+            CancellablePromise<PsiElement> lookup = ReadAction.nonBlocking(() -> ConfigurationContext.getFromContext(dataContext, ActionPlaces.UNKNOWN).getPsiLocation())
+                    .inSmartMode(project)
+                    .expireWith(this)
+                    .submit(AppExecutorUtil.getAppExecutorService());
+            lookups.add(lookup);
+            lookup.onProcessed(psiLocation -> {
+                try {
+                    if (lookup.getState() == Promise.State.SUCCEEDED) {
+                        elementConsumer.accept(psiLocation);
+                    }
+                } finally {
+                    lookups.remove(lookup);
                 }
-            }.queue();
+            });
         });
     }
 
