@@ -29,6 +29,7 @@
             <li>Fixed the Jasper Reports tab of the Design tool window: <code>Edit Report</code> and <code>Delete Report</code> no longer report an IDE error, the report files <code>Delete Report</code> removes are no longer still found until the IDE notices them gone, and its buttons, messages and delete confirmation are no longer updated from a background thread</li>
             <li>The Design and LSF Dependencies tool windows no longer start a background task twice a second while they are open, so its progress no longer flickers in the status bar, and while the project is indexed they no longer pile up threads waiting for the indexing to end</li>
             <li>Fixed <code>lsfusion_find_elements</code> missing <code>ABSTRACT</code> implementations outside <code>modules</code></li>
+            <li>Faster gutter icons in large LSF files, especially those with many forms</li>
         </ul>
     ]]>
     </change-notes>

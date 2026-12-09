@@ -57,41 +57,38 @@ public class DesignPreviewLineMarkerProvider extends LSFLineMarkerProviderDescri
         return resolveFormDecl(psi, null);
     }
     public static LSFFormDeclaration resolveFormDecl(PsiElement psi, Result<LSFExtend<?, ?>> extend) {
+        // The line marker providers call this for every name in a form, in the fast pass, so the name is checked to be
+        // the one in the header before the form is resolved
         if (psi instanceof LeafPsiElement && psi.getParent() instanceof LSFSimpleName) {
-            LSFFormDeclaration formDeclaration = null;
-            LSFId nameIdentifier = null;
             LSFFormStatementImpl formExtend = PsiTreeUtil.getParentOfType(psi, LSFFormStatementImpl.class);
             if (formExtend != null) {
                 if(extend != null)
                     extend.setResult(formExtend);
-                formDeclaration = formExtend.resolveFormDecl();
-                if (formDeclaration != null) {
-                    LSFFormDecl formDecl = formExtend.getFormDecl();
-                    if (formDecl != null) {
-                        nameIdentifier = formDecl.getNameIdentifier();
-                    } else {
-                        LSFExtendingFormDeclaration extendingFormDeclaration = formExtend.getExtendingFormDeclaration();
-                        if (extendingFormDeclaration != null) {
-                            LSFFormUsageWrapper formUsageWrapper = extendingFormDeclaration.getFormUsageWrapper();
-                            if(formUsageWrapper != null) {
-                                nameIdentifier = formUsageWrapper.getFormUsage().getFormUsageNameIdentifier();
-                            }
+                LSFId nameIdentifier = null;
+                LSFFormDecl formDecl = formExtend.getFormDecl();
+                if (formDecl != null) {
+                    nameIdentifier = formDecl.getNameIdentifier();
+                } else {
+                    LSFExtendingFormDeclaration extendingFormDeclaration = formExtend.getExtendingFormDeclaration();
+                    if (extendingFormDeclaration != null) {
+                        LSFFormUsageWrapper formUsageWrapper = extendingFormDeclaration.getFormUsageWrapper();
+                        if(formUsageWrapper != null) {
+                            nameIdentifier = formUsageWrapper.getFormUsage().getFormUsageNameIdentifier();
                         }
                     }
+                }
+                if (nameIdentifier != null && nameIdentifier.getFirstChild() == psi) {
+                    return formExtend.resolveFormDecl();
                 }
             } else {
                 LSFDesignStatement designStatement = PsiTreeUtil.getParentOfType(psi, LSFDesignStatement.class);
                 if (designStatement != null) {
                     if(extend != null)
                         extend.setResult(designStatement);
-                    formDeclaration = designStatement.resolveFormDecl();
-                    if (formDeclaration != null) {
-                        nameIdentifier = designStatement.getFormUsageNameIdentifier();
+                    if (designStatement.getFormUsageNameIdentifier().getFirstChild() == psi) {
+                        return designStatement.resolveFormDecl();
                     }
                 }
-            }
-            if (nameIdentifier != null && nameIdentifier.getFirstChild() == psi) {
-                return formDeclaration;
             }
         }
         return null;

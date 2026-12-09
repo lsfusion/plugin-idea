@@ -17,11 +17,13 @@ public abstract class LSFLineMarkerProviderDescriptor extends LineMarkerProvider
 
     @Override
     public final LineMarkerInfo<?> getLineMarkerInfo(@NotNull PsiElement element) {
-        PsiFile containingFile = element.getContainingFile();
-        if (InjectedLanguageManager.getInstance(element.getProject()).isInjectedFragment(containingFile)) {
+        // The fast pass calls this for every element of the file, and finding the file of an element goes up the whole
+        // tree, so the check is made only for the few elements that get a marker
+        LineMarkerInfo<?> info = getLSFLineMarkerInfo(element);
+        if (info != null && InjectedLanguageManager.getInstance(element.getProject()).isInjectedFragment(element.getContainingFile())) {
             return null;
         }
-        return getLSFLineMarkerInfo(element);
+        return info;
     }
 
     protected abstract LineMarkerInfo<?> getLSFLineMarkerInfo(@NotNull PsiElement element);
