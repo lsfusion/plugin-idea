@@ -21,15 +21,12 @@ import java.util.List;
 
 public class MetaCodeEnableAction extends AnAction {
     private static final String INCLUDED_MODULES = "INCLUDED_MODULES_META_CODE";
-    private Project project;
-    PropertiesComponent propertiesComponent;
 
     @Override
     public void actionPerformed(@NotNull AnActionEvent e) {
-        project = getEventProject(e);
+        Project project = getEventProject(e);
         if(project != null) {
-            propertiesComponent = PropertiesComponent.getInstance(project);
-            MetaCodeEnableDialog dialog = new MetaCodeEnableDialog(LSFFileUtils.getModules(project), MetaChangeDetector.getInstance(project).getMetaEnabled());
+            MetaCodeEnableDialog dialog = new MetaCodeEnableDialog(project, LSFFileUtils.getModules(project), MetaChangeDetector.getInstance(project).getMetaEnabled());
             dialog.show();
         }
     }
@@ -41,13 +38,17 @@ public class MetaCodeEnableAction extends AnAction {
         }
     }
 
-    private class MetaCodeEnableDialog extends DialogWrapper {
+    private static class MetaCodeEnableDialog extends DialogWrapper {
+        final Project project;
+        final PropertiesComponent propertiesComponent;
         Module[] modules;
         boolean enabled;
         CheckBoxGroup modulesCheckBoxGroup;
 
-        MetaCodeEnableDialog(Module[] modules, boolean enabled) {
+        MetaCodeEnableDialog(Project project, Module[] modules, boolean enabled) {
             super(project);
+            this.project = project;
+            this.propertiesComponent = PropertiesComponent.getInstance(project);
             this.modules = modules;
             this.enabled = enabled;
             init();

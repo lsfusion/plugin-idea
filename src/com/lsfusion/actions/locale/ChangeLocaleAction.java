@@ -45,23 +45,23 @@ import static com.lsfusion.lang.LSFElementGenerator.createMetacodeStringValueLit
 import static com.lsfusion.util.LSFStringUtils.*;
 
 public class ChangeLocaleAction extends AnAction {
-    private Project project;
 
     @Override
     public void actionPerformed(@NotNull AnActionEvent e) {
-        project = getEventProject(e);
-        ChangeLocaleDialog dialog = new ChangeLocaleDialog();
+        ChangeLocaleDialog dialog = new ChangeLocaleDialog(getEventProject(e));
         dialog.show();
     }
 
     private class ChangeLocaleDialog extends DialogWrapper {
+        final Project project;
         Map<String, ResourceBundlesWithScope> resourceBundlesWithScopeMap;
         ComboBox<String> resourceBundlesBox;
         ComboBox<String> localesBox;
         JCheckBox idModeCheckBox;
 
-        ChangeLocaleDialog() {
+        ChangeLocaleDialog(Project project) {
             super(project);
+            this.project = project;
             init();
             setTitle("Change Locale");
         }
@@ -166,7 +166,7 @@ public class ChangeLocaleAction extends AnAction {
                         literalsMap.put(oldEntry.getValue(), "'{" + oldEntry.getKey() + "}'");
                     }
 
-                    changeLocale(literalsMap, resourceBundle.scope);
+                    changeLocale(project, literalsMap, resourceBundle.scope);
 
                 } else {
 
@@ -190,7 +190,7 @@ public class ChangeLocaleAction extends AnAction {
                             }
                         }
 
-                        changeLocale(literalsMap, resourceBundle.scope);
+                        changeLocale(project, literalsMap, resourceBundle.scope);
 
                         for(PsiFile propertiesFile : LSFFileUtils.findFilesByPath(PsiManager.getInstance(project).findFile(oldPropertiesFile), "lsfusion.properties")) {
                             Path filePath = Paths.get(propertiesFile.getVirtualFile().getPath());
@@ -224,7 +224,7 @@ public class ChangeLocaleAction extends AnAction {
         }
     }
 
-    public void changeLocale(Map<String, String> literalsMap, GlobalSearchScope scope) {
+    public void changeLocale(Project project, Map<String, String> literalsMap, GlobalSearchScope scope) {
         final Progressive run = indicator -> {
             indicator.setIndeterminate(false);
             ReprocessInlineProcessor inlineProcessor = new ReprocessInlineProcessor(indicator);

@@ -44,8 +44,6 @@ import java.util.Map;
 
 public class AggregateFormAction extends AnAction {
 
-    private Project project;
-
     @Override
     public void update(AnActionEvent e) {
 
@@ -61,7 +59,6 @@ public class AggregateFormAction extends AnAction {
 
     @Override
     public void actionPerformed(@NotNull AnActionEvent e) {
-        this.project = getEventProject(e);
         final Progressive progress = indicator -> ApplicationManager.getApplication().runReadAction(() -> {
             codeBlocks = new ArrayList<>();
 
@@ -79,7 +76,7 @@ public class AggregateFormAction extends AnAction {
         });
 
         if (!codeBlocks.isEmpty())
-            new AggregateFormDialog(String.join("\n\n", codeBlocks)).show();
+            new AggregateFormDialog(getEventProject(e), String.join("\n\n", codeBlocks)).show();
     }
 
     public static List<String> getFormText(PsiElement sourceElement, boolean skipCreatingNotes) {
@@ -116,11 +113,11 @@ public class AggregateFormAction extends AnAction {
         return result;
     }
 
-    private class AggregateFormDialog extends DialogWrapper {
+    private static class AggregateFormDialog extends DialogWrapper {
 
         private String text;
 
-        public AggregateFormDialog(String text) {
+        public AggregateFormDialog(Project project, String text) {
             super(project);
             this.text = text;
             init();

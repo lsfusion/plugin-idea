@@ -59,8 +59,6 @@ public class ShowErrorsAction extends AnAction {
     private final String WARNINGS_SEARCH_MODE = "WARNINGS_SEARCH_MODE";
     private final LSFReferenceAnnotator ANNOTATOR = new LSFReferenceAnnotator();
 
-    private Project project;
-    PropertiesComponent propertiesComponent;
     private boolean includeLSFFiles = true;
     private boolean includeJavaFiles = false;
     private boolean includeJrxmlFiles = false;
@@ -68,9 +66,8 @@ public class ShowErrorsAction extends AnAction {
 
     @Override
     public void actionPerformed(@NotNull final AnActionEvent e) {
-        project = getEventProject(e);
+        Project project = getEventProject(e);
         if(project != null) {
-            propertiesComponent = PropertiesComponent.getInstance(project);
             boolean enabledMeta = MetaChangeDetector.getInstance(project).getMetaEnabled();
             if (!enabledMeta) {
                 if(JOptionPane.showConfirmDialog(JOptionPane.getRootFrame(),
@@ -81,13 +78,13 @@ public class ShowErrorsAction extends AnAction {
                 }
             }
             if(enabledMeta) {
-                ShowErrorsDialog dialog = new ShowErrorsDialog(LSFFileUtils.getModules(project));
+                ShowErrorsDialog dialog = new ShowErrorsDialog(project, LSFFileUtils.getModules(project));
                 dialog.show();
             }
         }
     }
 
-    private void executeSearchTask(final List<String> includedModules) {
+    private void executeSearchTask(Project project, final List<String> includedModules) {
         final boolean showBalloonsState = NotificationsConfigurationImpl.getInstanceImpl().SHOW_BALLOONS;
         NotificationsConfigurationImpl.getInstanceImpl().SHOW_BALLOONS = false;
 
@@ -107,7 +104,7 @@ public class ShowErrorsAction extends AnAction {
                 }
                 index++;
                 indicator.setText("Processing " + index + "/" + files.size() + ": " + file.getName());
-                processFile(file);
+                processFile(project, file);
                 indicator.setFraction((double) index / files.size());
             }
 
@@ -151,14 +148,14 @@ public class ShowErrorsAction extends AnAction {
         return files;
     }
 
-    private void processFile(VirtualFile virtualFile) {
+    private void processFile(Project project, VirtualFile virtualFile) {
         PsiFile psiFile = ApplicationManager.getApplication().runReadAction((Computable<PsiFile>) () -> PsiManager.getInstance(project).findFile(virtualFile));
         if (virtualFile.getFileType() == LSFFileType.INSTANCE) {
-            Set<ReportedError> initialErrors = collectReportedErrors(psiFile);
+            Set<ReportedError> initialErrors = collectReportedErrors(project, psiFile);
             if (!initialErrors.isEmpty()) {
                 //second param false -> do not include opened in editor files
                 ApplicationManager.getApplication().invokeAndWait(() -> PsiDocumentManager.getInstance(project).reparseFiles(Collections.singleton(psiFile.getVirtualFile()), false));
-                Set<ReportedError> confirmedErrors = collectReportedErrors(ApplicationManager.getApplication().runReadAction((Computable<PsiFile>) () -> PsiManager.getInstance(project).findFile(psiFile.getVirtualFile())));
+                Set<ReportedError> confirmedErrors = collectReportedErrors(project, ApplicationManager.getApplication().runReadAction((Computable<PsiFile>) () -> PsiManager.getInstance(project).findFile(psiFile.getVirtualFile())));
                 for (ReportedError error : confirmedErrors) {
                     showErrorMessage(error.file, error.startOffset, error.text, error.level, ModuleUtilCore.findModuleForFile(error.file.getVirtualFile(),
                                     error.file.getProject()),
@@ -171,7 +168,7 @@ public class ShowErrorsAction extends AnAction {
             return;
         }
 
-        DumbService.getInstance(project).runReadActionInSmartMode(() -> findInjectedErrors(psiFile));
+        DumbService.getInstance(project).runReadActionInSmartMode(() -> findInjectedErrors(project, psiFile));
     }
 
     private void findLSFErrors(PsiElement element) {
@@ -183,7 +180,7 @@ public class ShowErrorsAction extends AnAction {
         }
     }
 
-    private void findInjectedErrors(PsiElement element) {
+    private void findInjectedErrors(Project project, PsiElement element) {
         Set<LSFFile> files = LSFPsiUtils.collectInjectedLSFFiles(element, project);
 
         for (PsiElement lsfFile : files) {
@@ -191,7 +188,7 @@ public class ShowErrorsAction extends AnAction {
         }
     }
 
-    private Set<ReportedError> collectReportedErrors(PsiFile file) {
+    private Set<ReportedError> collectReportedErrors(Project project, PsiFile file) {
         Set<ReportedError> errors = new LinkedHashSet<>();
         LSFReferenceAnnotator confirmAnnotator = new LSFReferenceAnnotator();
         confirmAnnotator.errorsSearchMode = true;
@@ -313,11 +310,15 @@ public class ShowErrorsAction extends AnAction {
     }
 
     private class ShowErrorsDialog extends DialogWrapper {
+        final Project project;
+        final PropertiesComponent propertiesComponent;
         Module[] modules;
         CheckBoxGroup modulesCheckBoxGroup;
 
-        protected ShowErrorsDialog(Module[] modules) {
+        protected ShowErrorsDialog(Project project, Module[] modules) {
             super(project);
+            this.project = project;
+            this.propertiesComponent = PropertiesComponent.getInstance(project);
             this.modules = modules;
             init();
             setTitle("Find Errors Settings");
@@ -380,7 +381,7 @@ public class ShowErrorsAction extends AnAction {
             propertiesComponent.setValue(WARNINGS_SEARCH_MODE, String.valueOf(warningsSearchMode));
 
             super.doOKAction();
-            executeSearchTask(includedModules.size() == modules.length ? new ArrayList<>() : includedModules);
+            executeSearchTask(project, includedModules.size() == modules.length ? new ArrayList<>() : includedModules);
         }
 
         private List<String> getIncludedModules() {

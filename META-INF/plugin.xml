@@ -30,6 +30,7 @@
             <li>The Design and LSF Dependencies tool windows no longer start a background task twice a second while they are open, so its progress no longer flickers in the status bar, and while the project is indexed they no longer pile up threads waiting for the indexing to end</li>
             <li>Fixed <code>lsfusion_find_elements</code> missing <code>ABSTRACT</code> implementations outside <code>modules</code></li>
             <li>Faster gutter icons in large LSF files, especially those with many forms</li>
+            <li>Fixed the <code>Show Errors</code>, <code>Toggle Meta</code>, <code>Change Locale</code> and <code>Aggregate Form</code> actions keeping the project they were last used in in memory after it was closed</li>
         </ul>
     ]]>
     </change-notes>
