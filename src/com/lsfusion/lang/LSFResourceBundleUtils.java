@@ -5,6 +5,7 @@ import com.intellij.lang.properties.PropertiesFileType;
 import com.intellij.lang.properties.PropertiesReferenceManager;
 import com.intellij.lang.properties.psi.PropertiesFile;
 import com.intellij.openapi.module.Module;
+import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.search.FileTypeIndex;
 import com.intellij.psi.search.GlobalSearchScope;
@@ -90,6 +91,8 @@ public class LSFResourceBundleUtils {
                 setLsfStrLiteralsLanguage(scope, lsfStrLiteralsLanguage);
             }
             return lsfStrLiteralsLanguage;
+        } catch (ProcessCanceledException e) {
+            throw e;
         } catch (Throwable t) {
             return null;
         }

@@ -3,6 +3,7 @@ package com.lsfusion.references;
 import com.intellij.codeInsight.navigation.ClassImplementationsSearch;
 import com.intellij.lang.injection.MultiHostInjector;
 import com.intellij.lang.injection.MultiHostRegistrar;
+import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.util.TextRange;
 import com.intellij.psi.*;
 import com.intellij.psi.search.GlobalSearchScope;
@@ -476,6 +477,10 @@ public class LSFToJavaLanguageInjector implements MultiHostInjector {
         private Collection<PsiReference> searchRefs(PsiVariable lmVar, GlobalSearchScope fileScope) {
             try {
                 return ReferencesSearch.search(lmVar, fileScope, false).findAll();
+            } catch (ProcessCanceledException e) {
+                // without the references the module of the variable is lost, and the injection built without it
+                // would stay until the class changes
+                throw e;
             } catch (Throwable t) {
                 //ignore java.lang.Throwable: Must be executed under progress indicator
                 return new ArrayList<>();

@@ -4,6 +4,7 @@ import com.intellij.codeInsight.daemon.impl.CollectHighlightsUtil;
 import com.intellij.codeInspection.ProblemHighlightType;
 import com.intellij.codeInspection.ProblemsHolder;
 import com.intellij.codeInspection.ex.ProblemDescriptorImpl;
+import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
 import com.intellij.psi.search.searches.ReferencesSearch;
@@ -44,6 +45,8 @@ public class LSFProblemsVisitor {
 //                    visitLSFPrintActionPropertyDefinitionBody(null, (LSFPrintActionPropertyDefinitionBody) element, true);
                 }
             }
+        } catch (ProcessCanceledException e) {
+            throw e;
         } catch (Exception ignored) {
         }
     }
