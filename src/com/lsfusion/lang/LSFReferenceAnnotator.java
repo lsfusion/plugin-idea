@@ -1558,12 +1558,10 @@ public class LSFReferenceAnnotator extends LSFVisitor implements Annotator {
         }
     }
 
-    private static final List<String> supportedDefaultCompares = Arrays.asList("=", ">", "<", ">=", "<=", "!=", "=*", "=@");
-    private static final List<String> supportedDefaultCompares5 = Arrays.asList("EQUALS", "GREATER", "LESS", "GREATER_EQUALS", "LESS_EQUALS", "NOT_EQUALS", "LIKE", "CONTAINS");
     private void checkDefaultCompare(LSFComponentPropertyValue element, String defaultCompare) {
         defaultCompare = LSFStringUtils.unquoteLiteral(defaultCompare);
-        if (!supportedDefaultCompares.contains(defaultCompare) && !supportedDefaultCompares5.contains(defaultCompare)) {
-            addUnderscoredError(element, format("'%s' is not supported defaultCompare, use one of: %s", defaultCompare, supportedDefaultCompares));
+        if (!LSFProblemsVisitor.supportedDefaultCompares.contains(defaultCompare) && !LSFProblemsVisitor.supportedDefaultCompares5.contains(defaultCompare)) {
+            addUnderscoredError(element, format("'%s' is not supported defaultCompare, use one of: %s", defaultCompare, LSFProblemsVisitor.supportedDefaultCompares));
         }
     }
 

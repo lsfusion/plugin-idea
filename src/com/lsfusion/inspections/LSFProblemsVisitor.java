@@ -337,8 +337,8 @@ public class LSFProblemsVisitor {
         }
     }
 
-    private static final List<String> supportedDefaultCompares = Arrays.asList("=", ">", "<", ">=", "<=", "!=", "=*", "=@");
-    private static final List<String> supportedDefaultCompares5 = Arrays.asList("EQUALS", "GREATER", "LESS", "GREATER_EQUALS", "LESS_EQUALS", "NOT_EQUALS", "LIKE", "CONTAINS");
+    public static final List<String> supportedDefaultCompares = Arrays.asList("=", ">", "<", ">=", "<=", "!=", "=*", "=@");
+    public static final List<String> supportedDefaultCompares5 = Arrays.asList("EQUALS", "GREATER", "LESS", "GREATER_EQUALS", "LESS_EQUALS", "NOT_EQUALS", "LIKE", "CONTAINS");
 
     private static void reportDefaultCompareDeprecation(LSFSetObjectPropertyStatement o, DeprecationConsumer sink) {
         LSFComponentPropertyValue element = o.getComponentPropertyValue();
