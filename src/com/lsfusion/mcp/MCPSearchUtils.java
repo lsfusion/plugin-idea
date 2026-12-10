@@ -52,6 +52,7 @@ import com.lsfusion.util.Pair;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.*;
@@ -142,11 +143,13 @@ public class MCPSearchUtils {
      *   classes: "MyNS.MyClass, MyOtherNS.OtherClass", // optional, CSV canonical names
      *   relatedElements: "property:MyNS.myProp[MyNS.MyClass], MyModule(10:5)", // optional, CSV
      *   relatedDirection: "both" | "uses" | "used", // optional, applies to ALL relatedElements (default: both)
-     *   moreFilters: [ { ... }, { ... } ], // optional: additional filter objects; results are merged (OR)
+     *   moreFilters: [ { ... }, { ... } ], // optional: additional filter objects, or their JSON text; results are merged (OR)
      *   maxSymbols: 100000 // approximate cap for total result code length
      * }
-     * A name in scope / modules / classes / relatedElements (of any filter object) that does not resolve fails the
-     * query with an InvalidQueryException naming it.
+     * A CSV field may also be a list of strings, read as the comma-joined string; any other shape of a CSV field or
+     * of moreFilters fails the query with an InvalidQueryException naming the field. A name in scope / modules /
+     * classes / relatedElements (of any filter object) that does not resolve fails the query with an
+     * InvalidQueryException naming it.
      */
     public static JSONObject findElements(@NotNull Project project, @NotNull JSONObject query) {
         // Parse everything
@@ -222,11 +225,11 @@ public class MCPSearchUtils {
         List<String> problems = new ArrayList<>();
         List<Filter> filters = new ArrayList<>();
         filters.add(parseFilter(project, query, "", problems));
-        String moreFiltersStr = query.optString("moreFilters", "");
-        if (!moreFiltersStr.isEmpty()) {
-            JSONArray moreFilters = new JSONArray(moreFiltersStr);
-            for (int i = 0; i < moreFilters.length(); i++)
-                filters.add(parseFilter(project, moreFilters.getJSONObject(i), "moreFilters[" + i + "].", problems));
+        JSONArray moreFilters = parseMoreFilters(query.opt("moreFilters"));
+        for (int i = 0; i < moreFilters.length(); i++) {
+            if (!(moreFilters.get(i) instanceof JSONObject moreFilter))
+                throw new InvalidQueryException("`moreFilters[" + i + "]`: expected a filter object, got " + describeJsonValue(moreFilters.get(i)));
+            filters.add(parseFilter(project, moreFilter, "moreFilters[" + i + "].", problems));
         }
         if (!problems.isEmpty())
             throw new InvalidQueryException("Unresolved names in filters:\n" + String.join("\n", problems));
@@ -695,11 +698,11 @@ public class MCPSearchUtils {
     private static @Nullable Filter parseFilter(@NotNull Project project, @NotNull JSONObject query, @NotNull String paramPrefix, @NotNull List<String> problems) {
         return ApplicationManager.getApplication().runReadAction((Computable<Filter>) () -> {
             List<String> unknownScope = new ArrayList<>();
-            GlobalSearchScope baseScope = buildScope(project, query.optString("scope"), unknownScope);
+            GlobalSearchScope baseScope = buildScope(project, csvParam(query, "scope", paramPrefix), unknownScope);
             if (addUnresolved(problems, paramPrefix + "scope", unknownScope, "not an IDEA module of the project (lsFusion modules go to `modules`)"))
                 return null;
 
-            String modules = query.optString("modules");
+            String modules = csvParam(query, "modules", paramPrefix);
             GlobalSearchScope searchScope = baseScope;
             if (!modules.isEmpty()) {
                 List<String> unknownModules = new ArrayList<>();
@@ -709,19 +712,19 @@ public class MCPSearchUtils {
 
             List<String> unknownClasses = new ArrayList<>();
             List<String> builtInClasses = new ArrayList<>();
-            Set<LSFClassDeclaration> classes = parseClasses(project, baseScope, query.optString("classes"), unknownClasses, builtInClasses);
+            Set<LSFClassDeclaration> classes = parseClasses(project, baseScope, csvParam(query, "classes", paramPrefix), unknownClasses, builtInClasses);
             addUnresolved(problems, paramPrefix + "classes", unknownClasses, "no such class in `scope` (`modules` does not narrow this lookup)");
             addUnresolved(problems, paramPrefix + "classes", builtInClasses, "a built-in class; only custom classes (declared with `CLASS`) filter here");
 
             List<String> unknownRelated = new ArrayList<>();
-            Map<LSFMCPDeclaration, Direction> related = parseRelated(project, baseScope, query.optString("relatedElements"), query.optString("relatedDirection"), unknownRelated);
+            Map<LSFMCPDeclaration, Direction> related = parseRelated(project, baseScope, csvParam(query, "relatedElements", paramPrefix), csvParam(query, "relatedDirection", paramPrefix), unknownRelated);
             addUnresolved(problems, paramPrefix + "relatedElements", unknownRelated, "no such element in `scope` (`modules` does not narrow this lookup); an item is `type:name` or `<module>(<line>:<col>)`");
 
             return new Filter(searchScope,
                     baseScope,
-                    parseMatchersCsv(query.optString("names")),
-                    parseMatchersCsv(query.optString("contains")),
-                    parseElementTypes(query.optString("elementTypes")),
+                    parseMatchersCsv(csvParam(query, "names", paramPrefix)),
+                    parseMatchersCsv(csvParam(query, "contains", paramPrefix)),
+                    parseElementTypes(csvParam(query, "elementTypes", paramPrefix)),
                     new QueryTargets(classes, related));
         });
     }
@@ -1000,6 +1003,50 @@ public class MCPSearchUtils {
             }
         }
         return res;
+    }
+
+    // A CSV parameter of a filter object. Agents often send a list of strings instead: it means the same as the
+    // comma-joined string, so both MCP endpoints (the IDE toolset forwards the value as it came) read it alike.
+    private static @NotNull String csvParam(@NotNull JSONObject query, @NotNull String key, @NotNull String paramPrefix) {
+        Object value = query.opt(key);
+        if (value == null || value == JSONObject.NULL)
+            return "";
+        if (value instanceof String string)
+            return string;
+        if (value instanceof JSONArray array) {
+            List<String> items = new ArrayList<>();
+            for (int i = 0; i < array.length(); i++) {
+                if (!(array.get(i) instanceof String item))
+                    throw new InvalidQueryException("`" + paramPrefix + key + "`: expected a comma-separated string or a list of strings, got a list with " + describeJsonValue(array.get(i)));
+                items.add(item);
+            }
+            return String.join(",", items);
+        }
+        throw new InvalidQueryException("`" + paramPrefix + key + "`: expected a comma-separated string or a list of strings, got " + describeJsonValue(value));
+    }
+
+    private static @NotNull JSONArray parseMoreFilters(@Nullable Object value) {
+        if (value == null || value == JSONObject.NULL || "".equals(value))
+            return new JSONArray();
+        if (value instanceof JSONArray array)
+            return array;
+        if (value instanceof String string) {
+            try {
+                return new JSONArray(string);
+            } catch (JSONException e) {
+                throw new InvalidQueryException("`moreFilters`: expected a list of filter objects or its JSON text, got a string that is not a JSON array: " + e.getMessage());
+            }
+        }
+        throw new InvalidQueryException("`moreFilters`: expected a list of filter objects or its JSON text, got " + describeJsonValue(value));
+    }
+
+    private static @NotNull String describeJsonValue(@NotNull Object value) {
+        if (value == JSONObject.NULL) return "null";
+        if (value instanceof JSONObject) return "an object";
+        if (value instanceof JSONArray) return "a list";
+        if (value instanceof Boolean) return "a boolean";
+        if (value instanceof Number) return "a number";
+        return "a string";
     }
 
     private static @NotNull List<String> parseCsv(@Nullable String csv) {

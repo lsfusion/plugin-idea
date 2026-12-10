@@ -32,6 +32,7 @@
             <li>Faster gutter icons in large LSF files, especially those with many forms</li>
             <li>Fixed the <code>Show Errors</code>, <code>Toggle Meta</code>, <code>Change Locale</code> and <code>Aggregate Form</code> actions keeping the project they were last used in in memory after it was closed</li>
             <li>Fixed LSF names in strings of Java code, such as <code>someLM.findProperty("...")</code>, sometimes being looked up in the top module instead of the module <code>someLM</code> is assigned, until the Java file was changed</li>
+            <li>Fixed <code>lsfusion_find_elements</code> failing on a list in its comma-separated parameters</li>
         </ul>
     ]]>
     </change-notes>

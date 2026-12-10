@@ -102,18 +102,19 @@ data class RetrieveDocsOutput(
     val status: String = "",
 )
 
-// `query` / `article`: a string in the schema, as their descriptions say, while the value is forwarded as the
-// agent sent it. Central also takes a list there, and its `status` asks for one (`article=[...]`); decoded as a
-// String, a list fails inside mcpserver with an IDE error. The descriptor is String's own, so the schema is
-// exactly a String parameter's.
-@Serializable(with = RetrieveSelectorArg.Serializer::class)
-class RetrieveSelectorArg(val raw: JsonElement) {
-    object Serializer : KSerializer<RetrieveSelectorArg> {
+// A string parameter whose value is forwarded as the agent sent it: retrieve_docs' `query` / `article` (central
+// also takes a list there, and its `status` asks for one, `article=[...]`) and find_elements' CSV parameters
+// (agents often send a list of strings; MCPSearchUtils reads them and rejects other shapes). Decoded as a String,
+// a list fails inside mcpserver with an IDE error ("Index -1 out of bounds for length 0") before the tool runs.
+// The descriptor is String's own, so the schema is exactly a String parameter's.
+@Serializable(with = JsonValueArg.Serializer::class)
+class JsonValueArg(val raw: JsonElement) {
+    object Serializer : KSerializer<JsonValueArg> {
         override val descriptor: SerialDescriptor = String.serializer().descriptor
 
-        override fun serialize(encoder: Encoder, value: RetrieveSelectorArg) = (encoder as JsonEncoder).encodeJsonElement(value.raw)
+        override fun serialize(encoder: Encoder, value: JsonValueArg) = (encoder as JsonEncoder).encodeJsonElement(value.raw)
 
-        override fun deserialize(decoder: Decoder) = RetrieveSelectorArg((decoder as JsonDecoder).decodeJsonElement())
+        override fun deserialize(decoder: Decoder) = JsonValueArg((decoder as JsonDecoder).decodeJsonElement())
     }
 }
 
@@ -360,42 +361,42 @@ class McpToolset : com.intellij.mcpserver.McpToolset {
     @McpDescription(description = "Find and inspect lsFusion elements. Results are prioritized (modules/classes > properties > actions > forms > others) and automatically truncated to a 'brief' (keeping key parts) to fit maxSymbols. When nothing matches, `items` is empty: search with fewer filters to explore. A found `ABSTRACT` property or action comes with all its implementations in `extends`: they are looked up in all of `scope`, also outside `modules`.")
     @Suppress("unused")
     suspend fun findElements(
-        @McpDescription(description = "lsFusion module filter as CSV (comma-separated), e.g. `ModuleA, ModuleB`. Restricts the result only: `classes` and `relatedElements` are looked up in all of `scope`. A name that matches no lsFusion module in `scope` is an error.")
-        modules: String? = null,
+        @McpDescription(description = "lsFusion module filter as CSV (comma-separated) or a list of strings, e.g. `ModuleA, ModuleB` or `[\"ModuleA\", \"ModuleB\"]`. Restricts the result only: `classes` and `relatedElements` are looked up in all of `scope`. A name that matches no lsFusion module in `scope` is an error.")
+        modules: JsonValueArg? = null,
         @McpDescription(
             description = "Include required lsFusion modules for specified lsFusion modules (only if 'modules' is provided). Default: true."
         )
         requiredModules: Boolean = true,
         @McpDescription(
-            description = "Scope filter (IDEA concept): omitted = project + libraries; `project` = project content only; otherwise, a CSV list of IDEA module names (not lsFusion modules, see `modules`). A name that is not an IDEA module is an error."
+            description = "Scope filter (IDEA concept): omitted = project + libraries; `project` = project content only; otherwise, IDEA module names as CSV or a list of strings (not lsFusion modules, see `modules`). A name that is not an IDEA module is an error."
         )
-        scope: String? = null,
+        scope: JsonValueArg? = null,
         @McpDescription(
-            description = "Element name filter as CSV (comma-separated). Word if valid ID, else Java regex."
+            description = "Element name filter as CSV (comma-separated) or a list of strings. Word if valid ID, else Java regex."
         )
-        names: String? = null,
+        names: JsonValueArg? = null,
         @McpDescription(
-            description = "Element code filter as CSV. Word if valid ID, else Java regex."
+            description = "Element code filter as CSV or a list of strings. Word if valid ID, else Java regex."
         )
-        contains: String? = null,
+        contains: JsonValueArg? = null,
         @McpDescription(
-            description = "Element type filter as CSV. Allowed values: `module`, `metacode`, `class`, `property`, `action`, `form`, `navigatorElement`, `window`, `group`, `table`, `event`, `calculatedEvent`, `constraint`, `index`."
+            description = "Element type filter as CSV or a list of strings. Allowed values: `module`, `metacode`, `class`, `property`, `action`, `form`, `navigatorElement`, `window`, `group`, `table`, `event`, `calculatedEvent`, `constraint`, `index`."
         )
-        elementTypes: String? = null,
+        elementTypes: JsonValueArg? = null,
         @McpDescription(
-            description = "Class filter as CSV (with namespace `MyNS.MyClass` or without `MyClass`). For property/action: matches parameter classes (best-effort). Looked up in all of `scope`, whatever `modules` is. A name that matches no class in `scope` is an error."
+            description = "Class filter as CSV or a list of strings (with namespace `MyNS.MyClass` or without `MyClass`). For property/action: matches parameter classes (best-effort). Looked up in all of `scope`, whatever `modules` is. A name that matches no class in `scope` is an error."
         )
-        classes: String? = null,
+        classes: JsonValueArg? = null,
         @McpDescription(
-            description = "Related elements filter (usage-graph traversal seeds) as CSV. Each item is either `type:name` (named element; a property or action name may carry its signature, e.g. `property:MyNS.myProp[MyNS.A,MyNS.B]`) or `location` (unnamed element). `location` format: `<module>(<line>:<col>)`, 1-based, e.g. `MyModule(10:5)`. Looked up in all of `scope`, whatever `modules` is: with `modules`, the result is what of those modules the items use or are used by (e.g. which elements of B and C module A uses). An item that matches no element in `scope` is an error."
+            description = "Related elements filter (usage-graph traversal seeds) as CSV or a list of strings. Each item is either `type:name` (named element; a property or action name may carry its signature, e.g. `property:MyNS.myProp[MyNS.A,MyNS.B]`) or `location` (unnamed element). `location` format: `<module>(<line>:<col>)`, 1-based, e.g. `MyModule(10:5)`. Looked up in all of `scope`, whatever `modules` is: with `modules`, the result is what of those modules the items use or are used by (e.g. which elements of B and C module A uses). An item that matches no element in `scope` is an error."
         )
-        relatedElements: String? = null,
+        relatedElements: JsonValueArg? = null,
         @McpDescription(description = "Direction for ALL `relatedElements` seeds. Allowed values: `both`, `uses`, `used`. Default: `both`.")
-        relatedDirection: String? = null,
+        relatedDirection: JsonValueArg? = null,
         @McpDescription(
-            description = "Additional filter objects of the same structure as the root. JSON array string (e.g. `[{\"names\":\"Foo\", \"modules\" : \"MyModule\"},{\"names\":\"Bar\"}]`). Results are merged (OR)."
+            description = "Additional filter objects of the same structure as the root, as a JSON array or its JSON text (e.g. `[{\"names\":\"Foo\", \"modules\" : \"MyModule\"},{\"names\":\"Bar\"}]`). Results are merged (OR)."
         )
-        moreFilters: String? = null,
+        moreFilters: JsonValueArg? = null,
         @McpDescription(description = "Best-effort minimum output size in JSON chars; if the found elements are smaller, the server may append neighboring elements that do not match the filters (meta `too small - non matching elements added`), but not when nothing matches (>= 0). Default: ${MCPSearchUtils.DEFAULT_MIN_SYMBOLS}.")
         minSymbols: Int = MCPSearchUtils.DEFAULT_MIN_SYMBOLS,
         @McpDescription(description = "Hard cap for total output size in JSON chars (>= 1). Default: ${MCPSearchUtils.DEFAULT_MAX_SYMBOLS}.")
@@ -414,21 +415,22 @@ class McpToolset : com.intellij.mcpserver.McpToolset {
 
         try {
             val query = JSONObject()
-            if (modules != null) query.put("modules", modules)
-            if (scope != null) query.put("scope", scope)
+            fun putRaw(key: String, value: JsonValueArg?) {
+                if (value != null) query.put(key, JSONTokener(value.raw.toString()).nextValue())
+            }
+            putRaw("modules", modules)
+            putRaw("scope", scope)
             query.put("requiredModules", requiredModules)
-            if (names != null) query.put("names", names)
-            if (contains != null) query.put("contains", contains)
-            if (elementTypes != null) query.put("elementTypes", elementTypes)
-            if (classes != null) query.put("classes", classes)
-            if (relatedElements != null) query.put("relatedElements", relatedElements)
-            if (relatedDirection != null) query.put("relatedDirection", relatedDirection)
+            putRaw("names", names)
+            putRaw("contains", contains)
+            putRaw("elementTypes", elementTypes)
+            putRaw("classes", classes)
+            putRaw("relatedElements", relatedElements)
+            putRaw("relatedDirection", relatedDirection)
             query.put("minSymbols", minSymbols)
             query.put("maxSymbols", maxSymbols)
             query.put("timeoutSeconds", timeoutSeconds)
-            if (moreFilters != null && !moreFilters.isEmpty()) {
-                query.put("moreFilters", moreFilters)
-            }
+            putRaw("moreFilters", moreFilters)
 
             val result = MCPSearchUtils.findElements(project, query)
             val jsonElement = json.parseToJsonElement(result.toString())
@@ -479,7 +481,7 @@ class McpToolset : com.intellij.mcpserver.McpToolset {
     @Suppress("unused")
     suspend fun retrieveDocs(
         @McpDescription(description = "One short technical question; several independent ones go in `queries`. State what you need to learn or achieve; include a construct or module name when you know it, plus the behaviour or constraint that matters. Prefer `NEWSESSION APPLY behaviour when a nested session is canceled` to `sessions`: a bare noun is what every article in a branch is about, and the search answers it with whichever one is closest to that whole topic. Search is semantic, not literal — exact documentation wording is not required, and rephrasing beats retrying the same query.")
-        query: RetrieveSelectorArg? = null,
+        query: JsonValueArg? = null,
         @McpDescription(description = "At most 16 DISTINCT queries, each worded as for `query`, for independent needs already known before this call — beyond that each one gets too small a share of one call's result budget to be worth asking, so split larger sets across calls. Pass them instead of `query`, not alongside it. Batch only lookups that do not depend on one another; when one answer can determine or refine the next query, call the tool again instead. Do not batch alternative phrasings of one need. `type` and `exclude_ids` apply to every query, all queries share one result cap, a chunk answering two of them is returned once, and each result names the query it is credited to.")
         queries: List<String>? = null,
         @McpDescription(description = "Optional branch filter; in a batch it applies to every query. Omit or pass null unless you specifically need answers from one branch. Choose by the ANSWER you need, not by the words in your query: `language` — the exact syntax, parameters and behaviour of a construct; `paradigm` — how the platform works: its concepts, its mechanisms and how they relate; `how-to` — a worked recipe for a task. An operator name in the query does not by itself justify `language`. For a mixed or uncertain need, omit the filter. `brief` and `rules` are not here at all: an area's capability map and its coding rules are read whole, by name, with `lsfusion_get_guidance`.")
@@ -487,7 +489,7 @@ class McpToolset : com.intellij.mcpserver.McpToolset {
         @McpDescription(description = "Chunk `id` values you already hold. They are excluded server-side BEFORE ranking, so the quota is spent on material you do not have. Use this to page deeper on the same information need. Do NOT use it to rephrase a query for a better ranking, or to ask a different question about the same area: the filter ignores the new query, so a chunk that is now the most relevant one would be dropped before ranking. Leave empty on the first call.")
         exclude_ids: List<String>? = null,
         @McpDescription(description = "Name of the article to read instead of searching the whole corpus; several go in `articles`. Give it ALONE to WALK the article from the top in DOCUMENT order; that is what you want when a chunk was on the right subject but plainly partial, because the constraint it depends on, the case it omits and the table it points at all sit elsewhere in the same article. Give it WITH `query` to SEARCH inside it instead. Three shapes are accepted, all of which you are already holding: a published slug (`Interactive_view`); any chunk `id` verbatim (`Interactive_view::examples`) — everything from `::` names the section, the article is what gets read; or the DESTINATION of any `.md` link in chunk text (`../paradigm/Actions.md` and `Actions.md` both mean `Actions`) — the destination, never the visible label. Naming an article already picks its branch, so do not also pass `type`. Articles are PAGED, not delivered whole: every one named gets at least its next chunk, `status` says in words which of them are finished and which are not, and when any remain it gives you the exact call that continues — repeat it until `status` stops offering one.")
-        article: RetrieveSelectorArg? = null,
+        article: JsonValueArg? = null,
         @McpDescription(description = "At most 12 article names — instead of `article`, not alongside it. Same shapes and same behaviour as `article`: given alone the articles are WALKED in document order, given with `query` or `queries` the search runs inside them. When `status` says to repeat with `article=[...]`, that list goes here.")
         articles: List<String>? = null,
     ): RetrieveDocsOutput {
