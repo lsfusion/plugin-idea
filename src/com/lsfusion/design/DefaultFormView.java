@@ -388,7 +388,7 @@ public class DefaultFormView extends FormView {
         action.changeKey = editKey;
         action.focusable = false;
         action.setAlignment(FlexAlignment.STRETCH);
-        action.imagePath = iconPath;
+        action.setImagePath(iconPath);
         action.showCaption = showCaption;
 
         if (iconPath != null) {

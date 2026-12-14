@@ -123,6 +123,9 @@ public class PropertyDrawView extends ComponentView {
 
     public PropertyDrawEntity entity;
 
+    // the image of imagePath for ActionPanelView, set with imagePath
+    public Icon imageIcon;
+
     public boolean autoSize;
 
     public boolean boxed;
@@ -338,6 +341,14 @@ public class PropertyDrawView extends ComponentView {
         this.showChangeKey = showChangeKey;
     }
 
+    @Override
+    public void setImagePath(String imagePath) {
+        super.setImagePath(imagePath);
+        // the image is looked up in every root of the project, which is too slow for the EDT, so it is loaded with the
+        // form rather than when the preview is drawn
+        imageIcon = imagePath != null && entity.isAction ? BaseUtils.loadIcon(entity.project, "/images/" + imagePath) : null;
+    }
+
     @SuppressWarnings("unused")
     public boolean isFocusable() {
         return focusable;
@@ -542,7 +553,7 @@ public class PropertyDrawView extends ComponentView {
     @Override
     protected JComponentPanel createWidgetImpl(Project project, FormEntity formEntity, Map<ComponentView, Boolean> selection, Map<ComponentView, JComponentPanel> componentToWidget, JComponentPanel oldWidget, HashSet<ComponentView> recursionGuard) {
         if (entity.isAction) {
-            return new JComponentPanel(new ActionPanelView(project, this));
+            return new JComponentPanel(new ActionPanelView(this));
         } else {
             return new JComponentPanel(new DataPanelView(this));
         }

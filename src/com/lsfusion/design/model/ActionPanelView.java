@@ -1,8 +1,6 @@
 package com.lsfusion.design.model;
 
-import com.intellij.openapi.project.Project;
 import com.lsfusion.LSFIcons;
-import com.lsfusion.util.BaseUtils;
 
 import javax.swing.*;
 import java.awt.*;
@@ -13,7 +11,7 @@ import static com.lsfusion.util.BaseUtils.overrideSize;
 public class ActionPanelView extends JButton {
     private PropertyDrawView property;
 
-    public ActionPanelView(Project project, PropertyDrawView property) {
+    public ActionPanelView(PropertyDrawView property) {
         this.property = property;
 
         if (property.showCaption) {
@@ -27,11 +25,7 @@ public class ActionPanelView extends JButton {
         }
 
         if (property.imagePath != null) {
-            Icon icon = BaseUtils.loadIcon(project, "/images/" + property.imagePath);
-            if (icon == null) {
-                icon = LSFIcons.ACTION;
-            }
-            setIcon(icon);
+            setIcon(property.imageIcon != null ? property.imageIcon : LSFIcons.ACTION);
         }
 
         if (property.font != null) {
