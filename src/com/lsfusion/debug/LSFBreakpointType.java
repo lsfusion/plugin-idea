@@ -57,29 +57,29 @@ public class LSFBreakpointType extends XLineBreakpointTypeBase implements JavaBr
 
     @Override
     public boolean canPutAt(@NotNull VirtualFile file, int line, @NotNull Project project) {
+        return canPutAt(file, line, project, psiElement -> !hasPropertyBreakpoint(psiElement) && !hasClassBreakpoint(psiElement)
+                && PsiTreeUtil.findFirstParent(psiElement, true, inListAction) != null);
+    }
+
+    public static boolean canPutAt(@NotNull VirtualFile file, int line, @NotNull Project project, @NotNull Condition<PsiElement> stoppable) {
         if (file.getFileType() != LSFFileType.INSTANCE) {
             return false;
         }
-        
-        final Document document = FileDocumentManager.getInstance().getDocument(file);
-        if (document != null) {
-            final Ref<Boolean> stoppable = Ref.create(false);
-            XDebuggerUtil.getInstance().iterateLine(project, document, line, psiElement -> {
-                if (psiElement instanceof PsiWhiteSpace || hasPropertyBreakpoint(psiElement) || hasClassBreakpoint(psiElement)) {
-                    return true;
-                }
 
-                if (PsiTreeUtil.findFirstParent(psiElement, true, inListAction) != null) {
-                    stoppable.set(true);
-                    return false;
-                }
-                return true;
-            });
-            
-            return stoppable.get();
+        Document document = FileDocumentManager.getInstance().getDocument(file);
+        if (document == null) {
+            return false;
         }
 
-        return false;
+        Ref<Boolean> found = Ref.create(false);
+        XDebuggerUtil.getInstance().iterateLine(project, document, line, psiElement -> {
+            if (!(psiElement instanceof PsiWhiteSpace) && stoppable.value(psiElement)) {
+                found.set(true);
+                return false;
+            }
+            return true;
+        });
+        return found.get();
     }
 
     private boolean hasPropertyBreakpoint(PsiElement psiElement) {
