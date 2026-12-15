@@ -1,5 +1,6 @@
 package com.lsfusion.lang;
 
+import com.intellij.ide.plugins.cl.PluginAwareClassLoader;
 import com.intellij.lang.ASTNode;
 import com.intellij.lang.Language;
 import com.intellij.lang.ParserDefinition;
@@ -19,10 +20,21 @@ import com.lsfusion.lang.psi.LSFFile;
 import com.lsfusion.lang.psi.LSFTypes;
 import org.jetbrains.annotations.NotNull;
 
+import java.util.Objects;
+
 import static com.lsfusion.lang.psi.LSFTypes.*;
 
 public class LSFParserDefinition implements ParserDefinition {
-    public static final IStubFileElementType LSF_FILE = new IStubFileElementType("LSFLanguageStub", Language.findInstance(LSFLanguage.class));
+    public static final IStubFileElementType LSF_FILE = new IStubFileElementType("LSFLanguageStub", Language.findInstance(LSFLanguage.class)) {
+        // The IDE rebuilds the stubs of an unchanged file only when this version changes, so after an update whose grammar
+        // parses a file differently the index keeps the old plugin's stubs, they no longer match the PSI, and lookups land
+        // on the wrong elements. Nearly every release changes the grammar, so each plugin version reindexes the files.
+        // The version is read through the plugin's class loader: PluginManager.getPluginByClass is internal API since 2026.2
+        @Override
+        public int getStubVersion() {
+            return LSFParserDefinition.class.getClassLoader() instanceof PluginAwareClassLoader loader ? Objects.hashCode(loader.getPluginDescriptor().getVersion()) : 0;
+        }
+    };
 
     public static final TokenSet WHITE_SPACES = TokenSet.create(TokenType.WHITE_SPACE);
     public static final TokenSet COMMENTS = TokenSet.create(LSFTypes.COMMENTS);
