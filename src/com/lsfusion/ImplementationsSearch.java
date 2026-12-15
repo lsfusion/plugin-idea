@@ -2,8 +2,7 @@ package com.lsfusion;
 
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.QueryExecutorBase;
-import com.intellij.openapi.progress.ProgressManager;
-import com.intellij.openapi.progress.impl.BackgroundableProcessIndicator;
+import com.intellij.openapi.application.ReadAction;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.util.PsiTreeUtil;
 import com.intellij.util.Processor;
@@ -13,16 +12,25 @@ import org.jetbrains.annotations.NotNull;
 
 public class ImplementationsSearch extends QueryExecutorBase<PsiElement, PsiElement> {
     @Override
-    public void processQuery(@NotNull PsiElement sourceElement, @NotNull Processor consumer) {
+    public void processQuery(@NotNull PsiElement sourceElement, @NotNull Processor<? super PsiElement> consumer) {
         if (sourceElement instanceof LSFId) {
-            ApplicationManager.getApplication().runReadAction(() -> ProgressManager.getInstance().runProcess(() -> {
-                LSFDeclaration declParent = PsiTreeUtil.getParentOfType(sourceElement, LSFDeclaration.class);
-                if (declParent != null) {
-                    for (PsiElement element : declParent.processImplementationsSearch()) {
-                        consumer.process(element);
-                    }
+            // Go to Implementation and Find Usages call this on a background thread under their own progress: a
+            // non-blocking read action lets their Cancel stop the search, and an edit restart it rather than wait
+            // until the search is over
+            PsiElement[] implementations = ApplicationManager.getApplication().isReadAccessAllowed()
+                    ? findImplementations(sourceElement)
+                    : ReadAction.nonBlocking(() -> findImplementations(sourceElement)).executeSynchronously();
+            for (PsiElement implementation : implementations) {
+                // an edit after the search may have invalidated what it found
+                if (!ReadAction.compute(() -> !implementation.isValid() || consumer.process(implementation))) {
+                    return;
                 }
-            }, new BackgroundableProcessIndicator(sourceElement.getProject(), "Implementations Search", "cancel", "stop", false)));
+            }
         }
+    }
+
+    private static PsiElement[] findImplementations(PsiElement sourceElement) {
+        LSFDeclaration declParent = PsiTreeUtil.getParentOfType(sourceElement, LSFDeclaration.class);
+        return declParent != null ? declParent.processImplementationsSearch() : PsiElement.EMPTY_ARRAY;
     }
 }

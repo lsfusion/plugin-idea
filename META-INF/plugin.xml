@@ -34,6 +34,7 @@
             <li>Fixed LSF names in strings of Java code, such as <code>someLM.findProperty("...")</code>, sometimes being looked up in the top module instead of the module <code>someLM</code> is assigned, until the Java file was changed</li>
             <li>Fixed <code>lsfusion_find_elements</code> failing on a list in its comma-separated parameters</li>
             <li>Faster Design preview of forms whose buttons have images, in projects with many libraries: the images are no longer looked up each time the preview is drawn</li>
+            <li>Cancel stops Go to Implementation and the <code>Implementations</code> option of Find Usages on LSF elements, rather than letting the search run to the end</li>
         </ul>
     ]]>
     </change-notes>
