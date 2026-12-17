@@ -13,6 +13,7 @@ import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.fileEditor.FileDocumentManagerListener;
 import com.intellij.openapi.fileEditor.FileEditor;
 import com.intellij.openapi.fileEditor.FileEditorManager;
+import com.intellij.openapi.fileTypes.FileTypeRegistry;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.progress.Progressive;
@@ -21,6 +22,8 @@ import com.intellij.openapi.progress.impl.BackgroundableProcessIndicator;
 import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.project.IndexNotReadyException;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.roots.ModuleRootEvent;
+import com.intellij.openapi.roots.ModuleRootListener;
 import com.intellij.openapi.startup.ProjectActivity;
 import com.intellij.openapi.util.Computable;
 import com.intellij.openapi.util.LowMemoryWatcher;
@@ -31,6 +34,13 @@ import com.intellij.openapi.vcs.FileStatusManager;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VfsUtil;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.openapi.vfs.VirtualFileManager;
+import com.intellij.openapi.vfs.newvfs.BulkFileListener;
+import com.intellij.openapi.vfs.newvfs.events.VFileContentChangeEvent;
+import com.intellij.openapi.vfs.newvfs.events.VFileCopyEvent;
+import com.intellij.openapi.vfs.newvfs.events.VFileCreateEvent;
+import com.intellij.openapi.vfs.newvfs.events.VFileEvent;
+import com.intellij.openapi.vfs.newvfs.events.VFilePropertyChangeEvent;
 import com.intellij.psi.*;
 import com.intellij.psi.search.FileTypeIndex;
 import com.intellij.psi.search.GlobalSearchScope;
@@ -38,6 +48,7 @@ import com.intellij.psi.tree.IElementType;
 import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.util.containers.ContainerUtil;
 import com.intellij.util.indexing.FileBasedIndex;
+import com.intellij.util.messages.MessageBusConnection;
 import com.lsfusion.lang.LSFElementGenerator;
 import com.lsfusion.lang.LSFFileType;
 import com.lsfusion.lang.LSFReferenceAnnotator;
@@ -110,6 +121,44 @@ public final class MetaChangeDetector extends PsiTreeChangeAdapter implements Di
                 }
             }
         });
+
+        // The REQUIRE closures that a header edit drops (fireChangedModuleHeader) also depend on which module files exist
+        // and on the module roots. A module file created, deleted or rewritten on disk (by a VCS update or another program)
+        // and a change of the roots bring no PSI event inside a module header, so a closure computed before them would go on
+        // missing a module that is there now, until some header is edited.
+        MessageBusConnection connection = myProject.getMessageBus().connect(this);
+        connection.subscribe(VirtualFileManager.VFS_CHANGES, new BulkFileListener() {
+            @Override
+            public void after(@NotNull List<? extends VFileEvent> events) {
+                if (events.stream().anyMatch(MetaChangeDetector::changesModules))
+                    fireChangedModuleHeader(null);
+            }
+        });
+        connection.subscribe(ModuleRootListener.TOPIC, new ModuleRootListener() {
+            @Override
+            public void rootsChanged(@NotNull ModuleRootEvent event) {
+                fireChangedModuleHeader(null);
+            }
+        });
+    }
+
+    // A folder created, copied, moved or deleted can bring or take module files without events of their own, while its
+    // rename changes no module. A content change saved from an editor has already come as PSI events, header ones included.
+    private static boolean changesModules(VFileEvent event) {
+        if (event instanceof VFileContentChangeEvent)
+            return !event.isFromSave() && isLsfFile(event.getFile().getName());
+        if (event instanceof VFilePropertyChangeEvent propertyEvent) // a rename can give a file the .lsf extension or take it away
+            return VirtualFile.PROP_NAME.equals(propertyEvent.getPropertyName()) && (isLsfFile((String) propertyEvent.getOldValue()) || isLsfFile((String) propertyEvent.getNewValue()));
+        if (event instanceof VFileCreateEvent createEvent)
+            return createEvent.isDirectory() || isLsfFile(createEvent.getChildName());
+        if (event instanceof VFileCopyEvent copyEvent)
+            return copyEvent.getFile().isDirectory() || isLsfFile(copyEvent.getNewChildName());
+        VirtualFile file = event.getFile(); // a move or a delete
+        return file != null && (file.isDirectory() || isLsfFile(file.getName()));
+    }
+
+    private static boolean isLsfFile(String fileName) {
+        return FileTypeRegistry.getInstance().getFileTypeByFileName(fileName) == LSFFileType.INSTANCE;
     }
 
     // Plugin unload disposes the service but leaves the project alive, so myProject.isDisposed() cannot be
@@ -168,7 +217,7 @@ public final class MetaChangeDetector extends PsiTreeChangeAdapter implements Di
     public void childRemoved(@NotNull PsiTreeChangeEvent event) {
         PsiElement element = event.getParent();
         if (checkProject(element)) {
-            fireChanged(event.getParent());
+            fireChanged(event.getParent(), event.getChild() instanceof LSFModuleHeader);
         }
     }
 
@@ -185,7 +234,7 @@ public final class MetaChangeDetector extends PsiTreeChangeAdapter implements Di
     public void childReplaced(@NotNull PsiTreeChangeEvent event) {
         PsiElement element = event.getParent();
         if (checkProject(element)) {
-            fireChanged(element);
+            fireChanged(element, event.getOldChild() instanceof LSFModuleHeader || event.getNewChild() instanceof LSFModuleHeader);
             fireAdded(event.getNewChild());
         }
     }
@@ -202,7 +251,7 @@ public final class MetaChangeDetector extends PsiTreeChangeAdapter implements Di
     public void childAdded(@NotNull PsiTreeChangeEvent event) {
         PsiElement element = event.getParent();
         if (checkProject(element)) {
-            fireChanged(element);
+            fireChanged(element, event.getChild() instanceof LSFModuleHeader);
             fireAdded(event.getChild());
         }
     }
@@ -1305,9 +1354,15 @@ public final class MetaChangeDetector extends PsiTreeChangeAdapter implements Di
     }
 
     private void fireChanged(PsiElement element) {
+        fireChanged(element, false);
+    }
+
+    // headerChanged: the change added, removed or replaced a whole module header (the text of a module pasted into an
+    // empty file, say), so the header is its child, which the walk up from the parent below does not reach
+    private void fireChanged(PsiElement element, boolean headerChanged) {
         // this whole thing doesn't actually work because of lazy elements (see comment in LSF.bnf)
         boolean inMetaBody = false;
-        boolean inModuleHeader = false;
+        boolean inModuleHeader = headerChanged;
         PsiFile containingFile = element.getContainingFile();
         LSFFile lsfFile = containingFile instanceof LSFFile ? (LSFFile) containingFile : null;
         while (element != null && !(element instanceof LSFFile)) {
