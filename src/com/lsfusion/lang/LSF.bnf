@@ -1337,12 +1337,12 @@ importFormActionPropertyDefinitionBody ::= IMPORT formUsage (
     methods = [inferActionParamClasses resolveFormDecl getDocumentation]
 }
 
-importActionSourceType ::=  CSV propertyExpression? hasHeaderOption? noEscapeOption? wherePropertyExpression? charsetExpression?
-                        |   DBF (MEMO propertyExpression)? wherePropertyExpression? charsetExpression?
-                        |   XLS hasHeaderOption? importSheetExpression? wherePropertyExpression?
+importActionSourceType ::=  CSV propertyExpression? hasHeaderOption? noEscapeOption? STRICT? wherePropertyExpression? charsetExpression?
+                        |   DBF STRICT? (MEMO propertyExpression)? wherePropertyExpression? charsetExpression?
+                        |   XLS hasHeaderOption? STRICT? importSheetExpression? wherePropertyExpression?
                         |   JSON rootExpression? wherePropertyExpression? charsetExpression?
                         |   XML rootExpression? (ATTR)? wherePropertyExpression? charsetExpression?
-                        |   TABLE wherePropertyExpression?
+                        |   TABLE STRICT? wherePropertyExpression?
 
 importFormPlainActionSourceType ::=  CSV propertyExpression? hasHeaderOption? noEscapeOption? charsetExpression?
                                  |   DBF charsetExpression?

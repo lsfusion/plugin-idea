@@ -41,6 +41,7 @@
             <li>Support <code>ORDERS(group)</code> and <code>ORDERS(TREE tree)</code> design components, unplaced by default</li>
             <li>Fixed false errors such as <code>Property or action ... not found</code> for the elements of a module that became available after the modules requiring it had been checked, which stayed until some module header was edited: a module file created, renamed or written by another program or a VCS update, the text of a module pasted into an empty file, a <code>REQUIRE</code> added outside the editor, a folder added to the source roots</li>
             <li><code>DESIGN</code>: <code>overridePageWidth</code>, which the platform never accepted, is no longer offered in completion or taken by the design preview</li>
+            <li>Support the <code>STRICT</code> option of <code>IMPORT</code> from CSV, XLS, DBF and TABLE</li>
         </ul>
     ]]>
     </change-notes>
