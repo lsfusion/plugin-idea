@@ -1375,10 +1375,11 @@ public class LSFPsiImplUtil {
 
     @Nullable
     public static LSFExClassSet resolveInferredValueClass(@NotNull LSFLikePE sourceStatement, @Nullable InferExResult inferred) {
-        List<LSFExClassSet> orClasses = new ArrayList<>();
-        for (LSFAdditiveORPE pe : sourceStatement.getAdditiveORPEList())
-            orClasses.add(resolveInferredValueClass(pe, inferred));
-        return orClasses(orClasses, false);
+        List<LSFAdditiveORPE> list = sourceStatement.getAdditiveORPEList();
+        if (list.size() == 2)
+            return LSFExClassSet.logical;
+
+        return resolveInferredValueClass(list.get(0), inferred);
     }
 
     @Nullable

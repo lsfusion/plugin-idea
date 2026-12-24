@@ -22,7 +22,7 @@ public class ClassCanonicalNameUtils {
         String sid = ConcatenateClassNamePrefix + ConcatenateClassNameLBracket;
         for (LSFClassSet set : classes) {
             sid += (sid.length() > 1 ? "," : "");
-            sid += set.getCanonicalName();
+            sid += set != null ? set.getCanonicalName() : null; // unknown, as in STRUCT(1, NULL)
         }
         return sid + ConcatenateClassNameRBracket;
     }
