@@ -79,6 +79,8 @@ public class MCPSearchUtils {
         LSFMCPDeclaration.ElementType.ACTION,
         LSFMCPDeclaration.ElementType.FORM);
 
+    private static final int PRIORITIES = 5; // 1 is the highest
+
     private static int getPriority(LSFMCPDeclaration.ElementType type) {
         if (type == null) return 5;
         switch (type) {
@@ -255,9 +257,6 @@ public class MCPSearchUtils {
             throw new InvalidQueryException("Unresolved names in filters:\n" + String.join("\n", problems));
 
         // Build iterations: run all applicable types simultaneously with in-iteration filtering
-        // The statements already in the result, needed only with moreFilters: each filter object evaluates every
-        // statement its tasks reach (an OR), so a statement several of them match is added by the first one
-        Set<LSFMCPDeclaration> selected = filters.size() > 1 ? Collections.newSetFromMap(new ConcurrentHashMap<>()) : null;
 
         // Executor and dynamic scheduling support
         ExecutorService exec = createPriorityExecutor(Math.min(6, Math.max(1, Runtime.getRuntime().availableProcessors() - 1)));
@@ -269,7 +268,7 @@ public class MCPSearchUtils {
         TaskSubmitter submit = createSubmit(exec, state, errors, indicator);
 
         for (Filter filter : filters)
-            run(project, filter, selected, state, submit);
+            run(project, filter, state, submit);
         state.allSubmitted();
 
         // Wait for all tasks to complete (but keep a reserve for post-processing)
@@ -284,7 +283,7 @@ public class MCPSearchUtils {
 
         // a task the search has stopped may still be adding a statement (exec.shutdownNow() does not wait for it)
         synchronized (state) {
-            for (int p = 1; p <= Math.min(5, state.cutPriority); p++) {
+            for (int p = 1; p <= Math.min(PRIORITIES, state.cutPriority); p++) {
                 for (SelectedStatement selSt : state.statementsByPriority[p]) {
                     currentTotalSymbols += selSt.jsonSize;
                     if (currentTotalSymbols > state.maxSymbols)
@@ -322,8 +321,7 @@ public class MCPSearchUtils {
         return resultObject;
     }
 
-    // selected - the statements already in the result, null if the query has a single filter object
-    private static Processor<LSFMCPDeclaration> createSearchProcessor(SearchState state, @Nullable Set<LSFMCPDeclaration> selected, List<NameFilter> nameFilters, List<NameFilter> containsFilters, Set<LSFMCPDeclaration.ElementType> elementTypes, QueryTargets targets, GlobalSearchScope searchScope, GlobalSearchScope extendsScope) {
+    private static Processor<LSFMCPDeclaration> createSearchProcessor(SearchState state, Filter filter) {
         // Per filter object: a statement another filter object rejected can match this one
         Set<LSFMCPDeclaration> seen = Collections.newSetFromMap(new ConcurrentHashMap<>());
         return st -> {
@@ -336,19 +334,16 @@ public class MCPSearchUtils {
                 return true; // nothing of this priority fits into maxSymbols any more
             }
             assert getStatement(st) == st; // is not extend
-            if ((selected != null && selected.contains(st)) || !seen.add(st))
+            if (state.isSelected(st) || !seen.add(st))
                 return true; // already in the result / already processed
 
-            SelectedStatement selSt;
             try {
-                selSt = matchesAllFilters(st, nameFilters, containsFilters, elementTypes, targets.getClasses(), searchScope)
-                        ? new SelectedStatement(st, extendsScope, room) : null;
+                if (matchesAllFilters(st, filter))
+                    state.add(p, new SelectedStatement(st, filter.baseScope(), room));
             } catch (RuntimeException | Error e) {
                 seen.remove(st); // read action cancelled by a write action - the restarted task has to process st again
                 throw e;
             }
-            if (selSt != null && (selected == null || selected.add(st)))
-                state.add(p, selSt);
             return true; // continue search
         };
     }
@@ -762,7 +757,6 @@ public class MCPSearchUtils {
 
     private static void run(@NotNull Project project,
                             @NotNull Filter filter,
-                            @Nullable Set<LSFMCPDeclaration> selected,
                             @NotNull SearchState state,
                             @NotNull TaskSubmitter submit) {
         GlobalSearchScope searchScope = filter.searchScope();
@@ -772,7 +766,7 @@ public class MCPSearchUtils {
         QueryTargets targets = filter.targets();
 
         // Shared processor that applies all filters and returns false to stop the current iteration
-        final Processor<LSFMCPDeclaration> processor = createSearchProcessor(state, selected, nameFilters, containsFilters, elementTypes, targets, searchScope, filter.baseScope());
+        final Processor<LSFMCPDeclaration> processor = createSearchProcessor(state, filter);
 
         // The related traversal reaches every related statement, and the processor has no check of its own for them
         // (see submitRelatedTasks): another iteration would only bring statements to reject
@@ -1506,20 +1500,17 @@ public class MCPSearchUtils {
 
     // region Matching
 
-    private static boolean matchesAllFilters(LSFMCPDeclaration stmt,
-                                             List<NameFilter> nameFilters,
-                                             List<NameFilter> containsFilters,
-                                             Set<LSFMCPDeclaration.ElementType> elementTypes,
-                                             @Nullable Set<LSFClassDeclaration> classDecls, // null - no filter
-                                             GlobalSearchScope scope) {
+    private static boolean matchesAllFilters(LSFMCPDeclaration stmt, Filter filter) {
+        GlobalSearchScope scope = filter.searchScope();
+        Set<LSFClassDeclaration> classDecls = filter.targets().getClasses(); // null - no filter
         LSFMCPDeclaration.ElementType t;
         // The index, word and file iterations see only the scope, but the related traversal and a class's parents
         // follow references wherever they lead. Related elements need no check: only their traversal runs with them
         // (see run)
         return PsiSearchScopeUtil.isInScope(scope, stmt) &&
-                (elementTypes.isEmpty() || ((t = stmt.getMCPType()) != null && elementTypes.contains(t))) &&
-                (nameFilters.isEmpty() || matchesNameFilters(stmt, nameFilters, scope, false)) &&
-                (containsFilters.isEmpty() || matchesNameFilters(stmt, containsFilters, scope, true)) &&
+                (filter.elementTypes().isEmpty() || ((t = stmt.getMCPType()) != null && filter.elementTypes().contains(t))) &&
+                (filter.nameFilters().isEmpty() || matchesNameFilters(stmt, filter.nameFilters(), scope, false)) &&
+                (filter.containsFilters().isEmpty() || matchesNameFilters(stmt, filter.containsFilters(), scope, true)) &&
                 (classDecls == null || matchesClassesFilter(stmt, classDecls, scope));
     }
 
@@ -1794,12 +1785,16 @@ public class MCPSearchUtils {
 
     private static class SearchState {
         final AtomicBoolean stopRequested;
-        final AtomicInteger stopPriorityThreshold = new AtomicInteger(5);
+        final AtomicInteger stopPriorityThreshold = new AtomicInteger(PRIORITIES);
 
-        final AtomicInteger[] symbolsByPriority = new AtomicInteger[6];
-        final AtomicInteger[] pendingTasksByPriority = new AtomicInteger[6];
+        final AtomicInteger[] symbolsByPriority = new AtomicInteger[PRIORITIES + 1];
+        final AtomicInteger[] pendingTasksByPriority = new AtomicInteger[PRIORITIES + 1];
 
-        final List<SelectedStatement>[] statementsByPriority = new List[6];
+        // The found statements: each filter object evaluates every statement its tasks reach (an OR), so a statement several
+        // of them match is added by the first one
+        private final Set<LSFMCPDeclaration> selected = new HashSet<>();
+
+        final List<SelectedStatement>[] statementsByPriority = new List[PRIORITIES + 1];
 
         final int maxSymbols;
 
@@ -1811,8 +1806,7 @@ public class MCPSearchUtils {
         SearchState(int maxSymbols) {
             this.maxSymbols = maxSymbols;
             this.stopRequested = new AtomicBoolean(false);
-            this.stopPriorityThreshold.set(5);
-            for (int i = 0; i < 6; i++) {
+            for (int i = 0; i <= PRIORITIES; i++) {
                 symbolsByPriority[i] = new AtomicInteger(0);
                 pendingTasksByPriority[i] = new AtomicInteger(0);
                 statementsByPriority[i] = new ArrayList<>();
@@ -1820,13 +1814,13 @@ public class MCPSearchUtils {
         }
 
         // Where the result is cut: after the kept statements of cutPriority (see add)
-        int cutPriority = 6;
+        int cutPriority = PRIORITIES + 1;
 
         // Whether what matched is larger than maxSymbols, so that not all of it is in the result: a statement did not
         // fit when it was found (see add), or the statements found after it that go before it in the result have
         // taken its room (see sortAndTruncate)
         synchronized boolean isCut() {
-            return room(5) < 0;
+            return room(PRIORITIES) < 0;
         }
 
         // maxSymbols less the statements of priority p and higher ones found so far, which all go before a statement
@@ -1838,11 +1832,17 @@ public class MCPSearchUtils {
             return maxSymbols - total;
         }
 
+        synchronized boolean isSelected(LSFMCPDeclaration decl) {
+            return selected.contains(decl);
+        }
+
         // A statement that does not fit is not kept, only counted, so that the threshold falls as before. The result
         // ends where it would have stood, as it did when the statement was kept: what was found later and goes after
         // it in the result has no room either, so of its priority only the statements before it are kept, but what
         // was found before and goes after it, the statements of lower priorities, does, and cutPriority leaves it out.
         synchronized void add(int p, SelectedStatement selSt) {
+            if (!selected.add(selSt.decl))
+                return;
             if (selSt.jsonSize <= room(p))
                 statementsByPriority[p].add(selSt);
             else if (p < cutPriority)
@@ -1853,7 +1853,7 @@ public class MCPSearchUtils {
 
         void updateThreshold() {
             int total = 0;
-            for (int p = 1; p <= 5; p++) {
+            for (int p = 1; p <= PRIORITIES; p++) {
                 total += symbolsByPriority[p].get();
                 if (total >= maxSymbols) {
                     int current = stopPriorityThreshold.get();
