@@ -10,6 +10,7 @@ import com.intellij.psi.search.GlobalSearchScope;
 import com.intellij.psi.util.PsiTreeUtil;
 import com.lsfusion.LSFIcons;
 import com.lsfusion.lang.LSFElementGenerator;
+import com.lsfusion.lang.LSFReferenceAnnotator;
 import com.lsfusion.lang.classes.*;
 import com.lsfusion.lang.classes.link.*;
 import com.lsfusion.lang.meta.MetaTransaction;
@@ -5089,18 +5090,12 @@ public class LSFPsiImplUtil {
     // The platform's Property.canBeAssigned : whether an assignment has a DATA property to pass its value on to. Every kind that
     // passes it on needs one such operand only, so a declaration met for the second time, a recursive one included, adds nothing.
     // What is not known here (a name that is not resolved, a NATIVE) is taken for one that can be assigned
-    public static boolean canBeAssigned(@NotNull LSFActionOrPropReference<?, ?> usage) {
-        return canBeAssigned(usage, new HashSet<>());
+    public static boolean canBeAssigned(@NotNull LSFPropDeclaration declaration) {
+        return canBeAssigned(declaration, new HashSet<>());
     }
 
     public static boolean canBeAssigned(@NotNull LSFPropertyExpression expression) {
         return canBeAssigned(expression, new HashSet<>());
-    }
-
-    private static boolean canBeAssigned(LSFActionOrPropReference<?, ?> usage, Set<LSFPropDeclaration> checked) {
-        // with an error it leads to a declaration of the same name and other classes : the one meant may come from a metacode
-        LSFResolveResult resolved = ((LSFReferenceImpl<?>) usage).multiResolveDecl(true);
-        return resolved == null || resolved.errorAnnotator != null || !(usage.resolveDecl() instanceof LSFPropDeclaration declaration) || canBeAssigned(declaration, checked);
     }
 
     private static boolean canBeAssigned(LSFPropDeclaration declaration, Set<LSFPropDeclaration> checked) {
@@ -5112,7 +5107,7 @@ public class LSFPsiImplUtil {
         LSFPropertyExpression expression = statement.getPropertyCalcStatement().getPropertyExpression();
         List<LSFParamDeclaration> params = statement.getPropertyDeclaration().resolveParamDecls();
         // with a declared parameter the expression does not use, the property is no longer the expression itself
-        if (expression != null && params != null && !expression.resolveAllParams().containsAll(resolveParamNames(BaseUtils.immutableCast(params))))
+        if (expression != null && params != null && !params.isEmpty() && !expression.resolveAllParams().containsAll(resolveParamNames(BaseUtils.immutableCast(params))))
             return false;
         return canBeAssigned(statement.getPropertyCalcStatement(), checked);
     }
@@ -5131,9 +5126,15 @@ public class LSFPsiImplUtil {
     private static boolean canBeAssigned(PsiElement expression, Set<LSFPropDeclaration> checked) {
         expression = unwrap(expression);
 
-        if (expression instanceof LSFJoinPropertyDefinition join)
-            return isIdentity(join) && canJoinedBeAssigned(join, checked);
+        if (expression instanceof LSFJoinPropertyDefinition join) {
+            LSFPropertyExprObject exprObject = join.getPropertyExprObject();
+            if (exprObject != null)
+                return isIdentity(join) && (exprObject.getPropertyCalcStatement() == null || canBeAssigned(exprObject.getPropertyCalcStatement(), checked));
 
+            // the result of an action is kept in a DATA property of the platform, whatever the arguments
+            LSFPropertyElseActionUsage usage = join.getPropertyElseActionUsage();
+            return usage == null || !(resolveApplicableDecl(usage) instanceof LSFPropDeclaration declaration) || isIdentity(join) && canBeAssigned(declaration, checked);
+        }
         if (expression instanceof LSFIfElsePropertyDefinition ifElse) { // without ELSE it is THEN IF condition
             List<LSFPropertyExpression> operands = ifElse.getPropertyExpressionList();
             return canAnyBeAssigned(operands.size() > 2 ? operands.subList(1, operands.size()) : operands, checked);
@@ -5162,13 +5163,12 @@ public class LSFPsiImplUtil {
         return false;
     }
 
-    private static boolean canJoinedBeAssigned(LSFJoinPropertyDefinition join, Set<LSFPropDeclaration> checked) {
-        LSFPropertyExprObject exprObject = join.getPropertyExprObject();
-        if (exprObject != null)
-            return exprObject.getPropertyCalcStatement() == null || canBeAssigned(exprObject.getPropertyCalcStatement(), checked);
-
-        LSFPropertyElseActionUsage usage = join.getPropertyElseActionUsage();
-        return usage == null || canBeAssigned(usage, checked);
+    // resolveDecl gives a declaration of other classes when none fits the usage, and the one meant may come from a metacode that
+    // is not expanded : null then, the usage has its own error
+    @Nullable
+    public static <T extends LSFActionOrPropDeclaration> T resolveApplicableDecl(@NotNull LSFActionOrPropReference<T, ?> usage) {
+        LSFResolveResult resolved = ((LSFReferenceImpl<?>) usage).multiResolveDecl(true);
+        return resolved != null && resolved.errorAnnotator == null ? usage.resolveDecl() : null;
     }
 
     // the property the expression is : f(b, a), with parameters for arguments, each once, and not f(g(a)), f(a, a) or f(a, 1)
@@ -5178,12 +5178,14 @@ public class LSFPsiImplUtil {
     }
 
     private static boolean isIdentity(LSFJoinPropertyDefinition join) {
-        LSFPropertyExpressionList arguments = join.getPropertyExpressionList();
-        if (arguments == null || arguments.getNonEmptyPropertyExpressionList() == null)
-            return true;
-
         Set<String> params = new HashSet<>();
-        for (LSFPropertyExpression argument : arguments.getNonEmptyPropertyExpressionList().getPropertyExpressionList())
+        LSFPropertyExprObject exprObject = join.getPropertyExprObject();
+        if (exprObject != null) // the outer parameters it uses are its arguments as well : [grid(i, INTEGER j)](i) is grid(i, i)
+            for (LSFExprParameterNameUsage param : PsiTreeUtil.findChildrenOfType(exprObject, LSFExprParameterNameUsage.class))
+                if (param.resolveDecl() instanceof LSFExprParamDeclaration declaration && LSFReferenceAnnotator.isOuter(declaration, exprObject))
+                    params.add(param.getNameRef());
+
+        for (LSFPropertyExpression argument : getList(join.getPropertyExpressionList()))
             if (!(unwrap(argument) instanceof LSFExprParameterUsage param) || !params.add(param.getExprParameterNameUsage().getNameRef()))
                 return false;
         return true;

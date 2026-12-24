@@ -1361,9 +1361,9 @@ public class LSFReferenceAnnotator extends LSFVisitor implements Annotator {
         LSFChangePropertyBody changeBody = o.getChangePropertyBody();
         if (changeBody != null) {
             LSFPropertyUsage propertyUsage = changeBody.getPropertyUsage();
-            LSFPropDeclaration declaration = propertyUsage.resolveDecl();
+            LSFPropDeclaration declaration = LSFPsiImplUtil.resolveApplicableDecl(propertyUsage);
             if (declaration != null) {
-                if (!LSFPsiImplUtil.canBeAssigned(propertyUsage))
+                if (!LSFPsiImplUtil.canBeAssigned(declaration))
                     addComputedPropertyChangeError(o, propertyUsage);
 
                 if (declaration instanceof LSFPropertyStatement || declaration instanceof LSFLocalPropertyDeclarationNameImpl)
@@ -1422,8 +1422,9 @@ public class LSFReferenceAnnotator extends LSFVisitor implements Annotator {
 
     // the usage is null for an expression that is no property by itself, such as name(customer(i))
     private void addComputedPropertyChangeError(PsiElement o, LSFActionOrPropReference<?, ?> propertyUsage) {
-        addUnderscoredErrorWithResolving(o, o.getTextRange(), (propertyUsage != null ? "property '" + propertyUsage.getNameRef() + "'" : "the expression") +
-                " can't be changed, its value is computed: change what it is computed from"); // uses resolving
+        addUnderscoredErrorWithResolving(o, o.getTextRange(), propertyUsage != null ?
+                "property '" + propertyUsage.getNameRef() + "' can't be changed, its value is computed: change what it is computed from" :
+                "the expression can't be changed by CHANGE: assign the value in DO"); // uses resolving
     }
 
     private void addTypeMismatchError(LSFAssignActionPropertyDefinitionBody o, LSFClassSet class1, LSFClassSet class2) {
