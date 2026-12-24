@@ -944,7 +944,9 @@ windowTypeLiteral ::= FLOAT | dockedWindowTypeLiteral | EMBEDDED | POPUP | (IN c
 dockedWindowTypeLiteral ::= (WINDOW | DOCKED) windowUsage?
 
 staticDestination ::= TO noParamsPropertyUsage
-groupObjectDestination ::= TO groupObjectUsage EQUALS propertyUsage (COMMA groupObjectUsage EQUALS propertyUsage)*
+groupObjectDestination ::= TO fileGroupObject EQUALS propertyUsage (COMMA fileGroupObject EQUALS propertyUsage)*
+// the object group of a file: the only place that takes ROOT, the empty one
+private fileGroupObject ::= ROOT | groupObjectUsage
 
 selectTop ::= (TOP propertyExpression)? (OFFSET propertyExpression)?
 selectTops ::= (TOP ((groupObjectUsage EQUALS propertyExpression (COMMA groupObjectUsage EQUALS propertyExpression)*) | propertyExpression))? (OFFSET ((groupObjectUsage EQUALS propertyExpression (COMMA groupObjectUsage EQUALS propertyExpression)*) | propertyExpression))?
@@ -1328,7 +1330,7 @@ importPropertyUsage ::= propertyUsage
 }
 
 importFormActionPropertyDefinitionBody ::= IMPORT formUsage (
-    (importFormPlainActionSourceType? FROM groupObjectUsage EQUALS propertyExpression (COMMA groupObjectUsage EQUALS propertyExpression)*)
+    (importFormPlainActionSourceType? FROM fileGroupObject EQUALS propertyExpression (COMMA fileGroupObject EQUALS propertyExpression)*)
     |
     (importFormHierarchicalActionSourceType? (FROM (propertyExpression))?))
 {
