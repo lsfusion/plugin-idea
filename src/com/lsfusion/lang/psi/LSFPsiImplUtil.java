@@ -20,6 +20,7 @@ import com.lsfusion.lang.psi.extend.LSFFormExtend;
 import com.lsfusion.lang.psi.extend.impl.LSFFormExtendImpl;
 import com.lsfusion.lang.psi.impl.*;
 import com.lsfusion.lang.psi.references.LSFActionOrPropReference;
+import com.lsfusion.lang.psi.references.impl.LSFReferenceImpl;
 import com.lsfusion.lang.typeinfer.*;
 import com.lsfusion.util.BaseUtils;
 import com.lsfusion.util.LSFPsiUtils;
@@ -5083,6 +5084,122 @@ public class LSFPsiImplUtil {
            LSFPropDeclaration leftDecl = left.resolveDecl();
            return leftDecl != null && right != null && leftDecl.equals(right.resolveDecl());
        }
+    }
+
+    // The platform's Property.canBeAssigned : whether an assignment has a DATA property to pass its value on to. Every kind that
+    // passes it on needs one such operand only, so a declaration met for the second time, a recursive one included, adds nothing.
+    // What is not known here (a name that is not resolved, a NATIVE) is taken for one that can be assigned
+    public static boolean canBeAssigned(@NotNull LSFActionOrPropReference<?, ?> usage) {
+        return canBeAssigned(usage, new HashSet<>());
+    }
+
+    public static boolean canBeAssigned(@NotNull LSFPropertyExpression expression) {
+        return canBeAssigned(expression, new HashSet<>());
+    }
+
+    private static boolean canBeAssigned(LSFActionOrPropReference<?, ?> usage, Set<LSFPropDeclaration> checked) {
+        // with an error it leads to a declaration of the same name and other classes : the one meant may come from a metacode
+        LSFResolveResult resolved = ((LSFReferenceImpl<?>) usage).multiResolveDecl(true);
+        return resolved == null || resolved.errorAnnotator != null || !(usage.resolveDecl() instanceof LSFPropDeclaration declaration) || canBeAssigned(declaration, checked);
+    }
+
+    private static boolean canBeAssigned(LSFPropDeclaration declaration, Set<LSFPropDeclaration> checked) {
+        if (!(declaration instanceof LSFPropertyStatement statement)) // a LOCAL, a property of an AGGR parameter
+            return true;
+        if (!checked.add(declaration))
+            return false;
+
+        LSFPropertyExpression expression = statement.getPropertyCalcStatement().getPropertyExpression();
+        List<LSFParamDeclaration> params = statement.getPropertyDeclaration().resolveParamDecls();
+        // with a declared parameter the expression does not use, the property is no longer the expression itself
+        if (expression != null && params != null && !expression.resolveAllParams().containsAll(resolveParamNames(BaseUtils.immutableCast(params))))
+            return false;
+        return canBeAssigned(statement.getPropertyCalcStatement(), checked);
+    }
+
+    private static boolean canBeAssigned(LSFPropertyCalcStatement statement, Set<LSFPropDeclaration> checked) {
+        LSFPropertyExpression expression = statement.getPropertyExpression();
+        if (expression != null)
+            return canBeAssigned(expression, checked);
+
+        // the rest are DATA, ABSTRACT, NATIVE and the state of a form (FILTER, SELECT, ...), which is a DATA property of the platform
+        LSFExpressionUnfriendlyPD unfriendlyPD = statement.getExpressionUnfriendlyPD();
+        return unfriendlyPD == null || unfriendlyPD.getGroupPropertyDefinition() == null && unfriendlyPD.getAggrPropertyDefinition() == null
+                && unfriendlyPD.getFormulaPropertyDefinition() == null && unfriendlyPD.getReflectionPropertyDefinition() == null;
+    }
+
+    private static boolean canBeAssigned(PsiElement expression, Set<LSFPropDeclaration> checked) {
+        expression = unwrap(expression);
+
+        if (expression instanceof LSFJoinPropertyDefinition join)
+            return isIdentity(join) && canJoinedBeAssigned(join, checked);
+
+        if (expression instanceof LSFIfElsePropertyDefinition ifElse) { // without ELSE it is THEN IF condition
+            List<LSFPropertyExpression> operands = ifElse.getPropertyExpressionList();
+            return canAnyBeAssigned(operands.size() > 2 ? operands.subList(1, operands.size()) : operands, checked);
+        }
+        if (expression instanceof LSFCaseBranchBody branch) {
+            List<LSFPropertyExpression> operands = branch.getPropertyExpressionList();
+            return operands.size() > 1 && canBeAssigned(operands.get(1), checked);
+        }
+        if (expression instanceof LSFEqualityPE) {
+            ASTNode operator = expression.getNode().findChildByType(LSFTypes.EQ_OPERAND);
+            return (operator == null || operator.getText().equals("==")) && canAnyBeAssigned(Arrays.asList(expression.getChildren()), checked);
+        }
+        if (expression instanceof LSFIfPE || expression instanceof LSFAndPE || expression instanceof LSFOrPE || expression instanceof LSFXorPE
+                || expression instanceof LSFOverridePropertyDefinition || expression instanceof LSFMultiPropertyDefinition || expression instanceof LSFCasePropertyDefinition
+                || expression instanceof LSFNonEmptyPropertyExpressionList)
+            return canAnyBeAssigned(Arrays.asList(expression.getChildren()), checked);
+
+        // the state of a form is a DATA property of the platform
+        return expression instanceof LSFActivePropertyDefinition || expression instanceof LSFActiveTabDefinition || expression instanceof LSFObjectPropertyDefinition;
+    }
+
+    private static boolean canAnyBeAssigned(List<? extends PsiElement> operands, Set<LSFPropDeclaration> checked) {
+        for (PsiElement operand : operands)
+            if (canBeAssigned(operand, checked))
+                return true;
+        return false;
+    }
+
+    private static boolean canJoinedBeAssigned(LSFJoinPropertyDefinition join, Set<LSFPropDeclaration> checked) {
+        LSFPropertyExprObject exprObject = join.getPropertyExprObject();
+        if (exprObject != null)
+            return exprObject.getPropertyCalcStatement() == null || canBeAssigned(exprObject.getPropertyCalcStatement(), checked);
+
+        LSFPropertyElseActionUsage usage = join.getPropertyElseActionUsage();
+        return usage == null || canBeAssigned(usage, checked);
+    }
+
+    // the property the expression is : f(b, a), with parameters for arguments, each once, and not f(g(a)), f(a, a) or f(a, 1)
+    @Nullable
+    public static LSFPropertyElseActionUsage getIdentityUsage(@NotNull PsiElement expression) {
+        return unwrap(expression) instanceof LSFJoinPropertyDefinition join && isIdentity(join) ? join.getPropertyElseActionUsage() : null;
+    }
+
+    private static boolean isIdentity(LSFJoinPropertyDefinition join) {
+        LSFPropertyExpressionList arguments = join.getPropertyExpressionList();
+        if (arguments == null || arguments.getNonEmptyPropertyExpressionList() == null)
+            return true;
+
+        Set<String> params = new HashSet<>();
+        for (LSFPropertyExpression argument : arguments.getNonEmptyPropertyExpressionList().getPropertyExpressionList())
+            if (!(unwrap(argument) instanceof LSFExprParameterUsage param) || !params.add(param.getExprParameterNameUsage().getNameRef()))
+                return false;
+        return true;
+    }
+
+    // an expression without the brackets around it and the priority levels that have no operator
+    private static PsiElement unwrap(PsiElement expression) {
+        while (!(expression instanceof LSFExprParameterUsage)) {
+            PsiElement operand = expression.getFirstChild() == expression.getLastChild() ? expression.getFirstChild() : null;
+            if (expression instanceof LSFSimplePE simplePE && simplePE.getPropertyExpression() != null)
+                operand = simplePE.getPropertyExpression();
+            if (operand == null)
+                break;
+            expression = operand;
+        }
+        return expression;
     }
 
     private static boolean equalParams(int leftParams, PsiElement paramList) {

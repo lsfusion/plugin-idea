@@ -45,7 +45,6 @@ import com.lsfusion.lang.psi.extend.LSFClassExtend;
 import com.lsfusion.lang.psi.extend.LSFExtend;
 import com.lsfusion.lang.psi.impl.LSFClassDeclImpl;
 import com.lsfusion.lang.psi.impl.LSFLocalPropertyDeclarationNameImpl;
-import com.lsfusion.lang.psi.impl.LSFPropertyUsageImpl;
 import com.lsfusion.lang.psi.declarations.impl.LSFStatementActionDeclarationImpl;
 import com.lsfusion.lang.psi.references.*;
 import com.lsfusion.lang.psi.references.impl.LSFFullNameReferenceImpl;
@@ -1359,31 +1358,48 @@ public class LSFReferenceAnnotator extends LSFVisitor implements Annotator {
 
     @Override
     public void visitAssignActionPropertyDefinitionBody(@NotNull LSFAssignActionPropertyDefinitionBody o) {
-        LSFPropertyUsageImpl propertyUsage = (LSFPropertyUsageImpl) o.getFirstChild().getFirstChild();
-        if (propertyUsage != null) {
+        LSFChangePropertyBody changeBody = o.getChangePropertyBody();
+        if (changeBody != null) {
+            LSFPropertyUsage propertyUsage = changeBody.getPropertyUsage();
             LSFPropDeclaration declaration = propertyUsage.resolveDecl();
             if (declaration != null) {
-                if (declaration instanceof LSFPropertyStatement) {
-                    LSFPropertyCalcStatement propertyStatement = ((LSFPropertyStatement) declaration).getPropertyCalcStatement();
-                    LSFPropertyExpression expression = propertyStatement.getPropertyExpression();
-                    if (expression != null && !assignAllowed(expression)) {
-                        addAssignError(o);
-                    } else {
-                        LSFExpressionUnfriendlyPD expressionUnfriendlyPD = propertyStatement.getExpressionUnfriendlyPD();
-                        if (expressionUnfriendlyPD != null) {
-                            LSFGroupPropertyDefinition groupPD = expressionUnfriendlyPD.getGroupPropertyDefinition();
-                            if (groupPD != null)
-                                addAssignError(o);
-                        }
-                    }
+                if (!LSFPsiImplUtil.canBeAssigned(propertyUsage))
+                    addComputedPropertyChangeError(o, propertyUsage);
 
+                if (declaration instanceof LSFPropertyStatement || declaration instanceof LSFLocalPropertyDeclarationNameImpl)
                     checkTypeMismatch(o, declaration);
-
-                } else if (declaration instanceof LSFLocalPropertyDeclarationNameImpl) {
-                    checkTypeMismatch(o, declaration);
-                }
             }
         }
+    }
+
+    // CHANGE of INPUT and DIALOG : the property to change, the initial value by default
+    private void checkInputChange(LSFPropertyExpression changeExpression, LSFPropertyExpression initialExpression) {
+        LSFPropertyExpression expression = changeExpression != null ? changeExpression : initialExpression;
+        if (expression != null && !LSFPsiImplUtil.canBeAssigned(expression))
+            addComputedPropertyChangeError(expression, LSFPsiImplUtil.getIdentityUsage(expression));
+    }
+
+    private static boolean isChange(PsiElement input) {
+        return input.getNode().findChildByType(LSFTypes.CHANGE) != null && input.getNode().findChildByType(LSFTypes.NOCHANGE) == null;
+    }
+
+    @Override
+    public void visitDialogActionPropertyDefinitionBody(@NotNull LSFDialogActionPropertyDefinitionBody o) {
+        super.visitDialogActionPropertyDefinitionBody(o);
+
+        LSFFormSingleActionObject singleObject = o.getFormSingleActionObject();
+        if (singleObject != null)
+            checkDialogObjectChange(singleObject.getObjectInProps(), singleObject.getObjectInputProps());
+        LSFFormActionObjectList objectList = o.getFormActionObjectList();
+        if (objectList != null)
+            for (LSFFormActionObjectUsage object : objectList.getFormActionObjectUsageList())
+                checkDialogObjectChange(object.getObjectInProps(), object.getObjectInputProps());
+    }
+
+    private void checkDialogObjectChange(LSFObjectInProps inProps, LSFObjectInputProps inputProps) {
+        LSFChangeInput change = inputProps != null ? inputProps.getChangeInput() : null;
+        if (change != null && isChange(change))
+            checkInputChange(change.getPropertyExpression(), inProps != null ? inProps.getPropertyExpression() : null);
     }
 
     private void checkTypeMismatch(LSFAssignActionPropertyDefinitionBody o, LSFPropDeclaration declaration) {
@@ -1400,22 +1416,14 @@ public class LSFReferenceAnnotator extends LSFVisitor implements Annotator {
         }
     }
 
-    private boolean assignAllowed(PsiElement element) {
-        if (element instanceof LSFOverridePropertyDefinition || element instanceof LSFMultiPropertyDefinition || element instanceof LSFCasePropertyDefinition)
-            return true;
-        for (PsiElement child : element.getChildren()) {
-            if (assignAllowed(child))
-                return true;
-        }
-        return false;
-    }
-
     private void addFalseToBooleanError(PsiElement o) {
         addUnderscoredError(o, "use NULL instead of FALSE", () -> Collections.singletonList(new LSFReplaceFix(o, "FALSE", "NULL")));
     }
 
-    private void addAssignError(LSFAssignActionPropertyDefinitionBody o) {
-        addUnderscoredErrorWithResolving(o, "ASSIGN is allowed only to DATA/MULTI/CASE property"); // uses resolving
+    // the usage is null for an expression that is no property by itself, such as name(customer(i))
+    private void addComputedPropertyChangeError(PsiElement o, LSFActionOrPropReference<?, ?> propertyUsage) {
+        addUnderscoredErrorWithResolving(o, o.getTextRange(), (propertyUsage != null ? "property '" + propertyUsage.getNameRef() + "'" : "the expression") +
+                " can't be changed, its value is computed: change what it is computed from"); // uses resolving
     }
 
     private void addTypeMismatchError(LSFAssignActionPropertyDefinitionBody o, LSFClassSet class1, LSFClassSet class2) {
@@ -1676,6 +1684,9 @@ public class LSFReferenceAnnotator extends LSFVisitor implements Annotator {
                 addUnderscoredError(multiKeyword, "INPUT MULTI is currently supported only for file-based input types");
             }
         }
+
+        if (isChange(o))
+            checkInputChange(o.getPropertyExpression(), o.getClassOrExpression() != null ? o.getClassOrExpression().getPropertyExpression() : null);
 
         // Many if-blocks and null checks is needed to add an error in the right place
         LSFListWhereInputProps listWhereInputProps = o.getListWhereInputProps();
