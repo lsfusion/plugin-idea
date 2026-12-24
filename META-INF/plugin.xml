@@ -43,6 +43,7 @@
             <li><code>DESIGN</code>: <code>overridePageWidth</code>, which the platform never accepted, is no longer offered in completion or taken by the design preview</li>
             <li>Support the <code>STRICT</code> option of <code>IMPORT</code> from CSV, XLS, DBF and TABLE</li>
             <li>Support <code>IMPORT</code> of a form from a file per object group without a format, as in <code>IMPORT invoice FROM i = headerFile(), l = linesFile()</code></li>
+            <li>Fixed Rename and Find Usages missing the places where the name of an object stands for its group, as in <code>TOP l = 5 TO l = linesFile</code>, <code>SEEK LAST invoice.l</code>, <code>DRAW l</code> or <code>GRID(l)</code> for <code>OBJECTS l = InvoiceLine</code>, as well as the uses of an <code>AGGR</code> parameter as a property and of an event name in <code>AFTER</code></li>
         </ul>
     ]]>
     </change-notes>

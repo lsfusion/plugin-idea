@@ -95,8 +95,14 @@ public abstract class LSFReferenceImpl<T extends LSFDeclaration> extends LSFElem
 
     @Override
     public boolean isReferenceTo(PsiElement element) {
-        // need to prevent resolving when it's not needed
-        return isDeclarationType(PsiTreeUtil.getParentOfType(element, LSFDeclaration.class)) && getManager().areElementsEquivalent(resolve(), element);
+        LSFDeclaration decl = PsiTreeUtil.getParentOfType(element, LSFDeclaration.class);
+        // nested declarations can share a name: in OBJECTS l = InvoiceLine it is the name of both the object and its group
+        while (decl != null && decl.getNameIdentifier() == element) {
+            if (isDeclarationType(decl)) // need to prevent resolving when it's not needed
+                return getManager().areElementsEquivalent(resolve(), element);
+            decl = PsiTreeUtil.getParentOfType(decl, LSFDeclaration.class);
+        }
+        return false;
     }
 
     // should return instanceof T
