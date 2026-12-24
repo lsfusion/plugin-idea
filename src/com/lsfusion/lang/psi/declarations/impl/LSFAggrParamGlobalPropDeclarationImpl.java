@@ -199,6 +199,7 @@ public abstract class LSFAggrParamGlobalPropDeclarationImpl extends LSFFullNameD
     @Nullable
     @Override
     public LSFId getNameIdentifier() {
-        return getParamDeclare().getNameIdentifier();
+        // only a parameter of AGGR is a property too
+        return getAggrPropertyDefinition() != null ? getParamDeclare().getNameIdentifier() : null;
     }
 }

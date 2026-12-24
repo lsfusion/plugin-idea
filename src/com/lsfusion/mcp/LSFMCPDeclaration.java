@@ -67,9 +67,7 @@ public interface LSFMCPDeclaration extends LSFMCPStatement {
         return BaseUtils.immutableCast(ApplicationManager.getApplication().runReadAction((Computable<java.util.List<LSFGlobalDeclaration>>) () ->
                 PsiTreeUtil.findChildrenOfAnyType(stmt, false, LSFGlobalDeclaration.class)
                         .stream()
-                        .filter(decl ->
-                                decl.getDeclName() != null &&
-                                !(decl instanceof LSFAggrParamGlobalPropDeclaration && ((LSFAggrParamGlobalPropDeclaration) decl).getAggrPropertyDefinition() == null))
+                        .filter(decl -> decl.getDeclName() != null)
                         .toList()));
     }
 
