@@ -130,6 +130,17 @@ public class LSFPsiUtils {
         return text;
     }
 
+    // the IDs given to the columns of EXPORT or JSON FROM
+    public static List<LSFColumnDeclare> getColumns(PsiElement from) {
+        List<LSFColumnDeclare> columns = new ArrayList<>();
+        LSFNonEmptyAliasedPropertyExpressionList expressions = PsiTreeUtil.getChildOfType(from, LSFNonEmptyAliasedPropertyExpressionList.class);
+        if (expressions != null)
+            for (LSFAliasedPropertyExpression expression : expressions.getAliasedPropertyExpressionList())
+                if (expression.getColumnDeclare() != null)
+                    columns.add(expression.getColumnDeclare());
+        return columns;
+    }
+
     public static List<LSFExprParamDeclaration> resolveParams(@NotNull LSFPropertyExpression sourceStatement, Set<LSFExprParamDeclaration> upParams) {
         return new ExprsContextModifier(sourceStatement).resolveParams(Integer.MAX_VALUE, upParams);
     }

@@ -3,6 +3,7 @@ package com.lsfusion.lang.psi.context;
 import com.intellij.lang.injection.InjectedLanguageManager;
 import com.intellij.psi.PsiElement;
 import com.lsfusion.lang.psi.LSFExpressionStringValueLiteral;
+import com.lsfusion.lang.psi.declarations.LSFColumnDeclaration;
 import com.lsfusion.lang.psi.declarations.LSFExprParamDeclaration;
 import com.lsfusion.references.LSFStringInterpolationInjector;
 import com.lsfusion.util.LSFStringUtils;
@@ -19,7 +20,7 @@ public abstract class ElementsContextModifier implements ContextModifier {
         if(modifier.getTextOffset() > offset) // если идет после искомого элемента, не интересует
             return;
 
-        if (modifier instanceof LSFExprParamDeclaration) {
+        if (modifier instanceof LSFExprParamDeclaration && !(modifier instanceof LSFColumnDeclaration)) {
             LSFExprParamDeclaration param = (LSFExprParamDeclaration)modifier;
             String paramName = param.getDeclName();
             if(foundParams != null && foundParams.add(paramName))

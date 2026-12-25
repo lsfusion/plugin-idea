@@ -2,6 +2,7 @@ package com.lsfusion.lang.psi.references.impl;
 
 import com.intellij.lang.ASTNode;
 import com.intellij.psi.PsiElement;
+import com.intellij.psi.util.PsiTreeUtil;
 import com.lsfusion.lang.classes.LSFClassSet;
 import com.lsfusion.lang.psi.*;
 import com.lsfusion.lang.psi.declarations.LSFExprParamDeclaration;
@@ -13,6 +14,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 
@@ -80,7 +82,23 @@ public abstract class LSFExprParamReferenceImpl extends LSFReferenceImpl<LSFExpr
                     objects.add(decl);
                 }
             }
+            if (objects.isEmpty()) {
+                for (LSFColumnDeclare column : getOrderColumns()) {
+                    if (column.getDeclName().equals(nameRef)) {
+                        objects.add(column);
+                        break; // an ID given twice is the one of the first column
+                    }
+                }
+            }
         }
         return new LSFResolveResult(objects, resolveDefaultErrorAnnotator(objects, true));
+    }
+
+    // ORDER of EXPORT and JSON FROM takes a name that is the whole expression, and is not the one of a parameter, for the ID of a column
+    private List<LSFColumnDeclare> getOrderColumns() {
+        LSFPropertyExpressionWithOrder order = PsiTreeUtil.getParentOfType(this, LSFPropertyExpressionWithOrder.class);
+        if (order == null || !order.getPropertyExpression().getTextRange().equals(getParamDeclare().getTextRange()))
+            return Collections.emptyList();
+        return LSFPsiUtils.getColumns(order.getParent());
     }
 }

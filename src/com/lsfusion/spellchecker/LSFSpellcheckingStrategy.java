@@ -6,6 +6,7 @@ import com.intellij.spellchecker.tokenizer.SpellcheckingStrategy;
 import com.intellij.spellchecker.tokenizer.Tokenizer;
 import com.lsfusion.lang.psi.LSFStringValueLiteral;
 import com.lsfusion.lang.psi.LSFTypes;
+import com.lsfusion.lang.psi.declarations.LSFColumnDeclaration;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -22,6 +23,9 @@ public class LSFSpellcheckingStrategy extends SpellcheckingStrategy {
         }
         if (element instanceof LSFStringValueLiteral) {
             return TEXT_TOKENIZER;
+        }
+        if (element instanceof LSFColumnDeclaration) { // the name of a field in the file, often not a word
+            return EMPTY_TOKENIZER;
         }
         return super.getTokenizer(element);
     }

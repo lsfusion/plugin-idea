@@ -49,6 +49,7 @@
             <li>Support the keyword <code>ROOT</code> for the file of the empty object group in <code>EXPORT ... TO</code> and <code>IMPORT ... FROM</code> of a form, as in <code>EXPORT invoice CSV TO ROOT = headerFile, l = linesFile</code></li>
             <li>The <code>lsfusion_find_elements</code> MCP tool puts first what the call names, so that it is not what <code>maxSymbols</code> cuts off: the elements the given <code>modules</code> declare or extend, before those of the modules they require, and the elements whose name <code>names</code> gives whole, before those that have it as a part</li>
             <li>Fixed Rename of a parameter or a local property declared inside a property of a form, as in its <code>ON CHANGE { ... }</code>: the property itself was renamed too, with all its usages. Safe Delete of a local property no longer means the property of the form or the whole form around it</li>
+            <li><code>ORDER</code> of <code>EXPORT ... FROM</code> and <code>JSON FROM</code> takes the ID given to a column, as in <code>EXPORT JSON FROM n = number(Order o) ORDER n</code>: the ID is no longer marked as an error there, and completion, Go to Declaration, Find Usages and Rename work for it</li>
         </ul>
     ]]>
     </change-notes>

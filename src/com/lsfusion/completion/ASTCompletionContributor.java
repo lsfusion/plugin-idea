@@ -354,6 +354,7 @@ public class ASTCompletionContributor extends CompletionContributor {
         private final int originalOffsetShift;
         private final CompletionResultSet result;
         private final LSFFile file;
+        private final PsiElement position; // in the copy of the file that has a name at the caret
         private final Project project;
         private final boolean isBasicCompletion;
 
@@ -414,6 +415,7 @@ public class ASTCompletionContributor extends CompletionContributor {
             this.originalOffsetShift = originalOffsetShift;
             this.result = result;
             file = (LSFFile) parameters.getOriginalFile();
+            position = parameters.getPosition();
             project = file.getProject();
             isBasicCompletion = parameters.getCompletionType() == CompletionType.BASIC;
             this.type = type;
@@ -916,9 +918,21 @@ public class ASTCompletionContributor extends CompletionContributor {
                 LSFExprParamDeclaration currentParamDeclaration = getPsiOfTypeForFrame(paramDeclare, LSFExprParamDeclaration.class);
                 
                 Set<? extends LSFExprParamDeclaration> declarations = LSFPsiUtils.getContextParams(psi, getOriginalFrameOffset(paramDeclare), getLocalScope(), false);
+                Set<String> names = new HashSet<>();
                 for (LSFExprParamDeclaration paramDeclaration : declarations) {
                     if (paramDeclaration != currentParamDeclaration) {
                         addLookupElement(createLookupElement(paramDeclaration, PARAM_PRIORITY));
+                        names.add(paramDeclaration.getDeclName());
+                    }
+                }
+
+                // an expression in ORDER of EXPORT and JSON FROM can be the ID of a column too, when no parameter has this name
+                LSFPropertyExpressionWithOrder order = PsiTreeUtil.getParentOfType(position, LSFPropertyExpressionWithOrder.class);
+                if (order != null && order.getTextRange().getStartOffset() == position.getTextRange().getStartOffset()) {
+                    for (LSFColumnDeclare column : LSFPsiUtils.getColumns(order.getParent())) {
+                        if (column.getSimpleName() != null && names.add(column.getDeclName())) { // a string literal is mostly not a name
+                            addLookupElement(createLookupElement(column, PARAM_PRIORITY));
+                        }
                     }
                 }
                 return true;

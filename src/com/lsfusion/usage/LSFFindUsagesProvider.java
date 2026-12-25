@@ -72,6 +72,8 @@ public class LSFFindUsagesProvider implements FindUsagesProvider {
             return "object";
         } else if (parent instanceof LSFParamDeclaration) {
             return "parameter";
+        } else if (parent instanceof LSFColumnDeclaration) {
+            return "column";
         } else if (parent instanceof LSFStaticObjectDeclaration) {
             return "static object";
         } else if (parent instanceof LSFTreeGroupDecl) {

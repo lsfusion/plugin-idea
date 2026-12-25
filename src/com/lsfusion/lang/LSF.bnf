@@ -1058,7 +1058,13 @@ wherePropertyExpression ::= WHERE propertyExpression
 
 nonEmptyAliasedPropertyExpressionList ::= aliasedPropertyExpression (COMMA aliasedPropertyExpression)* 
         
-aliasedPropertyExpression ::= ((ID | stringLiteral) EQUALS)? propertyExpression
+aliasedPropertyExpression ::= (columnDeclare EQUALS)? propertyExpression
+
+columnDeclare ::= simpleName | stringLiteral
+{
+    mixin="com.lsfusion.lang.psi.declarations.impl.LSFColumnDeclarationImpl"
+    implements="com.lsfusion.lang.psi.declarations.LSFColumnDeclaration"
+}
 
 formActionObjectList ::= OBJECTS formActionObjectUsage (COMMA formActionObjectUsage)* {pin(".*") = 1}
 
