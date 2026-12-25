@@ -334,16 +334,12 @@ public class MCPSearchUtils {
                 return true; // nothing of this priority fits into maxSymbols any more
             }
             assert getStatement(st) == st; // is not extend
-            if (state.isSelected(st) || !seen.add(st))
+            if (state.isSelected(st) || seen.contains(st))
                 return true; // already in the result / already processed
 
-            try {
-                if (matchesAllFilters(st, filter))
-                    state.add(p, new SelectedStatement(st, filter.baseScope(), room));
-            } catch (RuntimeException | Error e) {
-                seen.remove(st); // read action cancelled by a write action - the restarted task has to process st again
-                throw e;
-            }
+            if (matchesAllFilters(st, filter))
+                state.add(p, new SelectedStatement(st, filter.baseScope(), room));
+            seen.add(st); // only now: a task may be stopped or restarted before it, and another one has to process st then
             return true; // continue search
         };
     }
