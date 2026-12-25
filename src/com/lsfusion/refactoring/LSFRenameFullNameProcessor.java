@@ -37,14 +37,20 @@ public class LSFRenameFullNameProcessor extends RenamePsiElementProcessor {
 
     @Override
     public boolean canProcessElement(@NotNull PsiElement element) {
-        return element instanceof LSFId || getFullNameDecl(element) != null;
+        return element instanceof LSFId;
     }
     
     public static LSFFullNameDeclaration getFullNameDecl(PsiElement element) {
-        LSFDeclaration decl = PsiTreeUtil.getParentOfType(element, LSFDeclaration.class);
+        LSFDeclaration decl = getDecl(element);
         if(decl instanceof LSFFullNameDeclaration)
             return (LSFFullNameDeclaration)decl;
         return null;
+    }
+    
+    // the declaration the element is the name of, and not the one around it, as for a parameter or a LOCAL in ON CHANGE
+    private static LSFDeclaration getDecl(PsiElement element) {
+        LSFDeclaration decl = PsiTreeUtil.getParentOfType(element, LSFDeclaration.class);
+        return decl != null && decl.getNameIdentifier() == element ? decl : null;
     }
     
     public static boolean isMigrationNeeded(PsiElement element) {
@@ -85,7 +91,7 @@ public class LSFRenameFullNameProcessor extends RenamePsiElementProcessor {
         } else if (PsiTreeUtil.getParentOfType(element, LSFPropertyDeclaration.class) != null) {
             // [todo] we need additional check that element is not a parameter name to prevent unwanted ref search
             prepareRenamingProperty(element, newName, allRenames);    
-        } else if (PsiTreeUtil.getParentOfType(element, LSFPropertyDrawDeclaration.class) != null) {
+        } else if (getDecl(element) instanceof LSFPropertyDrawDeclaration) {
             prepareRenamingPropertyDraw(element, newName, allRenames);
         }
     }
@@ -228,7 +234,7 @@ public class LSFRenameFullNameProcessor extends RenamePsiElementProcessor {
     }
     
     public static ElementMigration getMigration(PsiElement element, String newName) {
-        LSFDeclaration decl = PsiTreeUtil.getParentOfType(element, LSFDeclaration.class);
+        LSFDeclaration decl = getDecl(element);
         if(decl != null)
             return decl.getMigration(newName);
         return null;

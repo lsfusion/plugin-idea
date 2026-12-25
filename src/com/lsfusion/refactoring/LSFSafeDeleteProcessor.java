@@ -62,11 +62,12 @@ public class LSFSafeDeleteProcessor extends SafeDeleteProcessorDelegateBase {
         return new UsageInfo[0];
     }
     
-    private LSFId getNameIdentifier(PsiElement element) {
+    private static LSFId getNameIdentifier(PsiElement element) {
         if (element instanceof LSFClassStatement) {
             return ((LSFClassStatement) element).getClassDecl().getNameIdentifier();
         } else if (element instanceof LSFFormStatement) {
-            return ((LSFFormStatement) element).getFormDecl().getNameIdentifier();
+            LSFFormDecl formDecl = ((LSFFormStatement) element).getFormDecl();
+            return formDecl != null ? formDecl.getNameIdentifier() : null; // EXTEND FORM has no name of its own
         } else if (element instanceof LSFWindowStatement) {
             // only a declaration has a name to delete; EXTEND WINDOW and HIDE WINDOW name a window declared elsewhere
             LSFWindowCreateStatement createStatement = ((LSFWindowStatement) element).getWindowCreateStatement();
@@ -91,14 +92,10 @@ public class LSFSafeDeleteProcessor extends SafeDeleteProcessorDelegateBase {
                 LSFFormStatement.class, LSFGroupStatement.class, LSFWindowStatement.class, LSFMetaCodeDeclarationStatement.class,
                 
                 LSFNewComponentStatement.class, LSFNavigatorElementDeclaration.class, LSFGroupObjectDeclaration.class,
-                LSFPropertyDrawMappedDeclaration.class, LSFPropertyDrawNameDeclaration.class, LSFStaticObjectDecl.class,
-                
-                LSFParamDeclaration.class, LSFFilterGroupDeclaration.class);
+                LSFPropertyDrawMappedDeclaration.class, LSFPropertyDrawNameDeclaration.class, LSFStaticObjectDecl.class);
         
-        if (parentOfType instanceof LSFParamDeclaration || parentOfType instanceof LSFFilterGroupDeclaration) {
-            return null;
-        }
-        return parentOfType;
+        // null for what is declared inside it, as a parameter or a LOCAL
+        return parentOfType != null && getNameIdentifier(parentOfType) == element ? parentOfType : null;
     }
 
     @Override
