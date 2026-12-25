@@ -1113,6 +1113,7 @@ public class LSFReferenceAnnotator extends LSFVisitor implements Annotator {
     private void checkRelationalPE(LSFRelationalPE relationalPE) {
         List<LSFLikePE> children = relationalPE.getLikePEList();
         if (children.size() == 2) {
+            checkComparisonWithNull(relationalPE, children.get(0), children.get(1));
             LSFClassSet class1 = getLSFClassSet(children.get(0));
             LSFClassSet class2 = getLSFClassSet(children.get(1));
             if (class1 != null && class2 != null && !class1.isCompatible(class2)) {
@@ -1139,6 +1140,7 @@ public class LSFReferenceAnnotator extends LSFVisitor implements Annotator {
     private void checkEqualityPE(LSFEqualityPE equalityPE) {
         List<LSFRelationalPE> children = equalityPE.getRelationalPEList();
         if (children.size() == 2) {
+            checkComparisonWithNull(equalityPE, children.get(0), children.get(1));
             LSFClassSet class1 = getLSFClassSet(children.get(0));
             LSFClassSet class2 = getLSFClassSet(children.get(1));
             if (class1 != null && class2 != null && !class1.isCompatible(class2)) {
@@ -1149,6 +1151,14 @@ public class LSFReferenceAnnotator extends LSFVisitor implements Annotator {
 
     private LSFClassSet getLSFClassSet(LSFRelationalPE element) {
         return LSFExClassSet.fromEx(element.resolveInferredValueClass(null));
+    }
+
+    private void checkComparisonWithNull(PsiElement comparison, PsiElement left, PsiElement right) {
+        // in a metacode NULL may be what a call gives for a parameter. By the context: an interpolated string is a file of its own
+        if ((LSFPsiImplUtil.unwrap(left).textMatches("NULL") || LSFPsiImplUtil.unwrap(right).textMatches("NULL"))
+                && PsiTreeUtil.getContextOfType(comparison, LSFMetaCodeBody.class, LSFMetaCodeDeclarationStatement.class) == null) {
+            addUnderscoredError(comparison, "A comparison with NULL is always NULL: use NOT x to check that x is NULL, x itself to check that it is not");
+        }
     }
 
     private LSFClassSet getLSFClassSet(LSFSimplePE element) {

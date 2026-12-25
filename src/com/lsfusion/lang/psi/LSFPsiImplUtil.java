@@ -5193,7 +5193,7 @@ public class LSFPsiImplUtil {
     }
 
     // an expression without the brackets around it and the priority levels that have no operator
-    private static PsiElement unwrap(PsiElement expression) {
+    public static PsiElement unwrap(PsiElement expression) {
         while (!(expression instanceof LSFExprParameterUsage)) {
             PsiElement operand = expression.getFirstChild() == expression.getLastChild() ? expression.getFirstChild() : null;
             if (expression instanceof LSFSimplePE simplePE && simplePE.getPropertyExpression() != null)
