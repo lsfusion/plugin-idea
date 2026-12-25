@@ -328,17 +328,16 @@ public class MCPSearchUtils {
             if (state.stopRequested.get()) {
                 return false;
             }
-            int p = getPriority(st.getMCPType());
-            int room = state.room(p);
-            if (room <= 0) {
-                return true; // nothing of this priority fits into maxSymbols any more
-            }
             assert getStatement(st) == st; // is not extend
             if (state.isSelected(st) || seen.contains(st))
                 return true; // already in the result / already processed
 
-            if (matchesAllFilters(st, filter))
-                state.add(p, new SelectedStatement(st, filter.baseScope(), room));
+            if (matchesAllFilters(st, filter)) {
+                int p = getPriority(st.getMCPType());
+                int room = state.room(p);
+                if (room > 0) // else nothing of this priority fits into maxSymbols any more
+                    state.add(p, new SelectedStatement(st, filter.baseScope(), room));
+            }
             seen.add(st); // only now: a task may be stopped or restarted before it, and another one has to process st then
             return true; // continue search
         };
@@ -762,7 +761,9 @@ public class MCPSearchUtils {
         QueryTargets targets = filter.targets();
 
         // Shared processor that applies all filters and returns false to stop the current iteration
-        final Processor<LSFMCPDeclaration> processor = createSearchProcessor(state, filter);
+        final Processor<LSFMCPDeclaration> searchProcessor = createSearchProcessor(state, filter);
+        // The same, but a statement there is no room for in maxSymbols is not even matched
+        final Processor<LSFMCPDeclaration> processor = st -> state.room(getPriority(st.getMCPType())) > 0 ? searchProcessor.process(st) : !state.stopRequested.get();
 
         // The related traversal reaches every related statement, and the processor has no check of its own for them
         // (see submitRelatedTasks): another iteration would only bring statements to reject
