@@ -662,7 +662,7 @@ public abstract class McpBaseService extends RestService {
         return new JSONObject()
                 .put("name", TOOL_NAME)
                 .put("description",
-                        "Find and inspect lsFusion elements. Results are prioritized (modules/classes > properties > actions > forms > others) and automatically truncated to a 'brief' (keeping key parts) to fit maxSymbols. When nothing matches, `items` is empty: search with fewer filters to explore. A found `ABSTRACT` property or action comes with all its implementations in `extends`: they are looked up in all of `scope`, also outside `modules`.")
+                        "Find and inspect lsFusion elements. Results are prioritized (first what the given `modules` declare or extend and what `names` gives whole, then the rest; in each, modules/classes > properties > actions > forms > others) and automatically truncated to a 'brief' (keeping key parts) to fit maxSymbols. When nothing matches, `items` is empty: search with fewer filters to explore. A found `ABSTRACT` property or action comes with all its implementations in `extends`: they are looked up in all of `scope`, also outside `modules`.")
                 .put("inputSchema", inputSchema)
                 .put("outputSchema", outputSchema);
     }

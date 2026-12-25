@@ -47,6 +47,7 @@
             <li>An assignment is marked as an error exactly when the platform refuses it: a computed property with nothing to change, such as <code>CASE</code> between constants or <code>OVERRIDE name(customer(i)), 'x'</code>, is marked, and <code>TRUE IF ready(i)</code> no longer is. <code>CHANGE</code> in <code>INPUT</code> and <code>DIALOG</code> is checked too</li>
             <li>Fixed false <code>Type mismatch</code> errors for an assignment of <code>LIKE</code> or <code>MATCH</code> to a <code>BOOLEAN</code> property</li>
             <li>Support the keyword <code>ROOT</code> for the file of the empty object group in <code>EXPORT ... TO</code> and <code>IMPORT ... FROM</code> of a form, as in <code>EXPORT invoice CSV TO ROOT = headerFile, l = linesFile</code></li>
+            <li>The <code>lsfusion_find_elements</code> MCP tool puts first what the call names, so that it is not what <code>maxSymbols</code> cuts off: the elements the given <code>modules</code> declare or extend, before those of the modules they require, and the elements whose name <code>names</code> gives whole, before those that have it as a part</li>
         </ul>
     ]]>
     </change-notes>

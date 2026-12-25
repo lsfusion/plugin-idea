@@ -79,7 +79,8 @@ public class MCPSearchUtils {
         LSFMCPDeclaration.ElementType.ACTION,
         LSFMCPDeclaration.ElementType.FORM);
 
-    private static final int PRIORITIES = 5; // 1 is the highest
+    private static final int PRIORITIES = 10; // 1 is the highest
+    private static final int REST = 5; // added to the priority of what the call does not name (see Filter.isNamed)
 
     private static int getPriority(LSFMCPDeclaration.ElementType type) {
         if (type == null) return 5;
@@ -268,7 +269,7 @@ public class MCPSearchUtils {
         TaskSubmitter submit = createSubmit(exec, state, errors, indicator);
 
         for (Filter filter : filters)
-            run(project, filter, state, submit);
+            run(project, filters, filter, state, submit);
         state.allSubmitted();
 
         // Wait for all tasks to complete (but keep a reserve for post-processing)
@@ -321,7 +322,7 @@ public class MCPSearchUtils {
         return resultObject;
     }
 
-    private static Processor<LSFMCPDeclaration> createSearchProcessor(SearchState state, Filter filter) {
+    private static Processor<LSFMCPDeclaration> createSearchProcessor(SearchState state, List<Filter> filters, Filter filter) {
         // Per filter object: a statement another filter object rejected can match this one
         Set<LSFMCPDeclaration> seen = Collections.newSetFromMap(new ConcurrentHashMap<>());
         return st -> {
@@ -333,7 +334,7 @@ public class MCPSearchUtils {
                 return true; // already in the result / already processed
 
             if (matchesAllFilters(st, filter)) {
-                int p = getPriority(st.getMCPType());
+                int p = (ContainerUtil.exists(filters, f -> f.isNamed(st) && matchesAllFilters(st, f)) ? 0 : REST) + getPriority(st.getMCPType());
                 int room = state.room(p);
                 if (room > 0) // else nothing of this priority fits into maxSymbols any more
                     state.add(p, new SelectedStatement(st, filter.baseScope(), room));
@@ -679,6 +680,15 @@ public class MCPSearchUtils {
         }
     }
 
+    // What the modules of givenScope declare or extend
+    private static void submitGivenTask(Project project, GlobalSearchScope givenScope, Processor<LSFMCPDeclaration> processor, TaskSubmitter submit) {
+        submit.submit(1, () -> readAction(project, () -> {
+            for (LSFFile file : LSFFileUtils.getLsfFiles(givenScope))
+                for (LSFMCPStatement st : PsiTreeUtil.findChildrenOfType(file, LSFMCPStatement.class))
+                    if (!processStatement(st, processor)) return;
+        }));
+    }
+
     private static boolean submitWordTasks(Project project, GlobalSearchScope searchScope, List<NameFilter> filters, Processor<LSFMCPDeclaration> processor, TaskSubmitter submit) {
         if (filters.isEmpty()) return false;
         boolean fullyStreamable = true;
@@ -698,12 +708,23 @@ public class MCPSearchUtils {
     // declared outside `modules` (which elements of B and C does A use), and the related traversal follows references
     // there too. The extensions of a found element (`+=` implementations of an `ABSTRACT`, `EXTEND`s) are looked up in
     // all of `scope` too: they usually lie in the modules that require the element's module, outside `modules`.
+    // givenScope is `modules` without those they require (null without `modules`).
     private record Filter(GlobalSearchScope searchScope,
                           GlobalSearchScope baseScope,
+                          @Nullable GlobalSearchScope givenScope,
                           List<NameFilter> nameFilters,
                           List<NameFilter> containsFilters,
                           Set<LSFMCPDeclaration.ElementType> elementTypes,
-                          QueryTargets targets) {}
+                          QueryTargets targets) {
+
+        // The result is cut to maxSymbols, so what the call names goes first in it: what the given modules declare or
+        // extend, and the names given whole
+        boolean isNamed(LSFMCPDeclaration stmt) {
+            return givenScope != null && (PsiSearchScopeUtil.isInScope(givenScope, stmt) || getElementWithExtends(stmt, givenScope).size() > 1) ||
+                    LSFMCPDeclaration.getNameDeclarations(stmt).stream().limit(1) // its own, then go those inside it
+                            .anyMatch(decl -> ContainerUtil.exists(nameFilters, f -> decl.getDeclName().equalsIgnoreCase(f.word)));
+        }
+    }
 
     // Each name in `scope`, `modules`, `classes` and `relatedElements` must resolve, or the query fails: a name dropped
     // unnoticed would narrow the filter, and with none left `classes` / `relatedElements` would filter nothing, while
@@ -719,9 +740,11 @@ public class MCPSearchUtils {
 
             String modules = csvParam(query, "modules", paramPrefix);
             GlobalSearchScope searchScope = baseScope;
+            GlobalSearchScope givenScope = null;
             if (!modules.isEmpty()) {
                 List<String> unknownModules = new ArrayList<>();
                 searchScope = baseScope.intersectWith(buildModulesFilter(project, modules, query.optBoolean("requiredModules", true), baseScope, unknownModules));
+                givenScope = buildModulesFilter(project, modules, false, baseScope, new ArrayList<>());
                 addUnresolved(problems, paramPrefix + "modules", unknownModules, "no such lsFusion module in `scope`");
             }
 
@@ -737,6 +760,7 @@ public class MCPSearchUtils {
 
             return new Filter(searchScope,
                     baseScope,
+                    givenScope,
                     parseMatchersCsv(csvParam(query, "names", paramPrefix)),
                     parseMatchersCsv(csvParam(query, "contains", paramPrefix)),
                     parseElementTypes(csvParam(query, "elementTypes", paramPrefix)),
@@ -751,9 +775,10 @@ public class MCPSearchUtils {
     }
 
     private static void run(@NotNull Project project,
+                            @NotNull List<Filter> filters,
                             @NotNull Filter filter,
                             @NotNull SearchState state,
-                            @NotNull TaskSubmitter submit) {
+                            @NotNull TaskSubmitter firstSubmit) {
         GlobalSearchScope searchScope = filter.searchScope();
         List<NameFilter> nameFilters = filter.nameFilters();
         List<NameFilter> containsFilters = filter.containsFilters();
@@ -761,16 +786,25 @@ public class MCPSearchUtils {
         QueryTargets targets = filter.targets();
 
         // Shared processor that applies all filters and returns false to stop the current iteration
-        final Processor<LSFMCPDeclaration> searchProcessor = createSearchProcessor(state, filter);
-        // The same, but a statement there is no room for in maxSymbols is not even matched
-        final Processor<LSFMCPDeclaration> processor = st -> state.room(getPriority(st.getMCPType())) > 0 ? searchProcessor.process(st) : !state.stopRequested.get();
+        final Processor<LSFMCPDeclaration> searchProcessor = createSearchProcessor(state, filters, filter);
+        // The same for the tasks that search for the rest: a statement there is no more room for is not even matched
+        final Processor<LSFMCPDeclaration> processor = st -> state.room(REST + getPriority(st.getMCPType())) > 0 ? searchProcessor.process(st) : !state.stopRequested.get();
 
         // The related traversal reaches every related statement, and the processor has no check of its own for them
         // (see submitRelatedTasks): another iteration would only bring statements to reject
         if (!targets.related.isEmpty()) {
-            submitRelatedTasks(project, filter, processor, submit);
+            submitRelatedTasks(project, filter, searchProcessor, firstSubmit);
             return;
         }
+
+        // What the call names is found by tasks of its own, which the search waits for. The others go through all of
+        // searchScope, but only while there is room
+        if (filter.givenScope() != null)
+            submitGivenTask(project, filter.givenScope(), searchProcessor, firstSubmit);
+        List<NameFilter> wholeNames = ContainerUtil.mapNotNull(nameFilters, f -> f.word == null ? null : new NameFilter(f.word, Pattern.compile("(?i)^" + f.word + "$")));
+        if (!wholeNames.isEmpty())
+            submitTypeTasks(project, searchScope, EnumSet.allOf(LSFMCPDeclaration.ElementType.class), wholeNames, searchProcessor, firstSubmit);
+        final TaskSubmitter submit = (priority, r) -> firstSubmit.submit(REST + priority, r);
 
         // With names, the type iterations reach every statement of their types a name matches (see submitTypeTasks): if
         // each requested type has one, the other iterations would only bring statements to reject
