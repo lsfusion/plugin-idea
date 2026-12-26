@@ -12,7 +12,7 @@ import java.util.List;
 
 public class ConcatenateClassSet implements LSFClassSet, LSFValueClass {
 
-    private final LSFClassSet[] sets;
+    private final LSFClassSet[] sets; // null - a class that is not known, as in STRUCT(1, NULL) : any one suits it
 
     public ConcatenateClassSet(LSFClassSet[] sets) {
         this.sets = sets;
@@ -36,8 +36,11 @@ public class ConcatenateClassSet implements LSFClassSet, LSFValueClass {
             return null;
 
         LSFClassSet[] result = new LSFClassSet[sets.length];
-        for (int i = 0; i < sets.length; i++)
-            result[i] = sets[i].op(structSet.sets[i], or, string);
+        for (int i = 0; i < sets.length; i++) {
+            result[i] = sets[i] == null ? structSet.sets[i] : structSet.sets[i] == null ? sets[i] : sets[i].op(structSet.sets[i], or, string);
+            if (result[i] == null && sets[i] != null) // both are known and have nothing in common
+                return null;
+        }
         return new ConcatenateClassSet(result);
     }
 
@@ -49,7 +52,7 @@ public class ConcatenateClassSet implements LSFClassSet, LSFValueClass {
             return false;
 
         for (int i = 0; i < sets.length; i++)
-            if (!sets[i].containsAll(structSet.sets[i], true))
+            if (sets[i] != null && structSet.sets[i] != null && !sets[i].containsAll(structSet.sets[i], true))
                 return false;
         return true;
     }
@@ -62,7 +65,7 @@ public class ConcatenateClassSet implements LSFClassSet, LSFValueClass {
             return false;
 
         for (int i = 0; i < sets.length; i++)
-            if (!sets[i].haveCommonChildren(structSet.sets[i], scope))
+            if (sets[i] != null && structSet.sets[i] != null && !sets[i].haveCommonChildren(structSet.sets[i], scope))
                 return false;
         return true;
     }
@@ -148,7 +151,8 @@ public class ConcatenateClassSet implements LSFClassSet, LSFValueClass {
     public ExtInt getCharLength() {
         ExtInt length = ExtInt.ZERO;
         for(LSFClassSet type : sets)
-            length = length.sum(type.getCharLength());
+            if (type != null)
+                length = length.sum(type.getCharLength());
         return length;
     }
 }
