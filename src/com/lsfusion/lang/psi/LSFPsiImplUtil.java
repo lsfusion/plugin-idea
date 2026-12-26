@@ -1934,11 +1934,12 @@ public class LSFPsiImplUtil {
     }
 
     public static List<String> getValueClassNames(@NotNull LSFLikePE sourceStatement) {
-        List<String> result = new ArrayList<>();
-        for (LSFAdditiveORPE addPE : sourceStatement.getAdditiveORPEList()) {
-            result.addAll(getValueClassNames(addPE));
+        List<LSFAdditiveORPE> additiveORPEs = sourceStatement.getAdditiveORPEList();
+        if (additiveORPEs.size() == 2) {
+            return singletonList(LogicalClass.instance.getName());
         }
-        return result;
+
+        return getValueClassNames(additiveORPEs.get(0));
     }
 
     public static List<String> getValueClassNames(@NotNull LSFAdditiveORPE sourceStatement) {
@@ -2354,11 +2355,12 @@ public class LSFPsiImplUtil {
     }
 
     public static List<String> getValuePropertyNames(@NotNull LSFLikePE sourceStatement) {
-        List<String> result = new ArrayList<>();
-        for (LSFAdditiveORPE addORPE : sourceStatement.getAdditiveORPEList()) {
-            result.addAll(getValuePropertyNames(addORPE));
+        List<LSFAdditiveORPE> additiveORPEs = sourceStatement.getAdditiveORPEList();
+        if (additiveORPEs.size() == 2) {
+            return Collections.EMPTY_LIST;
         }
-        return result;
+
+        return getValuePropertyNames(additiveORPEs.get(0));
     }
 
     public static List<String> getValuePropertyNames(@NotNull LSFAdditiveORPE sourceStatement) {
