@@ -52,6 +52,7 @@
             <li>Fixed Rename of a parameter or a local property declared inside a property of a form, as in its <code>ON CHANGE { ... }</code>: the property itself was renamed too, with all its usages. Safe Delete of a local property no longer means the property of the form or the whole form around it</li>
             <li><code>ORDER</code> of <code>EXPORT ... FROM</code> and <code>JSON FROM</code> takes the ID given to a column, as in <code>EXPORT JSON FROM n = number(Order o) ORDER n</code>: the ID is no longer marked as an error there, and completion, Go to Declaration, Find Usages and Rename work for it</li>
             <li>A comparison with <code>NULL</code>, such as <code>number(o) = NULL</code>, is marked as an error, as the platform now refuses it: its result is always <code>NULL</code>, and the check is <code>NOT number(o)</code></li>
+            <li>The <code>FILTER</code> option of a property in <code>PROPERTIES</code> of a form no longer takes <code>USER</code> or <code>FIXED</code>, as in the platform: it always adds a user filter, and a fixed one is given in the <code>FILTERS</code> block</li>
         </ul>
     ]]>
     </change-notes>

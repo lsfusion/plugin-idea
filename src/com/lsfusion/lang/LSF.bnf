@@ -1987,7 +1987,7 @@ formPropertyOptionsList ::= (    CHANGEABLE | READONLY | DISABLE | SELECTOR
                             |    extIdSetting | NOEXTID
                             |    EXTNULL
                             |    ORDER (USER | FIXED)? (DESC)?
-                            |    FILTER (USER | FIXED)?
+                            |    FILTER
                             |    COLUMN
                             |    ROW
                             |    MEASURE
