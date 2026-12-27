@@ -722,7 +722,7 @@ public class MCPSearchUtils {
         boolean isNamed(LSFMCPDeclaration stmt) {
             return givenScope != null && (PsiSearchScopeUtil.isInScope(givenScope, stmt) || getElementWithExtends(stmt, givenScope).size() > 1) ||
                     LSFMCPDeclaration.getNameDeclarations(stmt).stream().limit(1) // its own, then go those inside it
-                            .anyMatch(decl -> ContainerUtil.exists(nameFilters, f -> decl.getDeclName().equalsIgnoreCase(f.word)));
+                            .anyMatch(decl -> ContainerUtil.exists(nameFilters, f -> f.isWholeName(decl)));
         }
     }
 
@@ -761,7 +761,7 @@ public class MCPSearchUtils {
             return new Filter(searchScope,
                     baseScope,
                     givenScope,
-                    ContainerUtil.mapNotNull(parseCsv(csvParam(query, "names", paramPrefix)), MCPSearchUtils::parseMatcher),
+                    parseNames(csvParam(query, "names", paramPrefix)),
                     ContainerUtil.mapNotNull(parseCsv(csvParam(query, "contains", paramPrefix)), MCPSearchUtils::parseMatcher),
                     parseElementTypes(csvParam(query, "elementTypes", paramPrefix)),
                     new QueryTargets(classes, related));
@@ -1026,6 +1026,22 @@ public class MCPSearchUtils {
             }
         }
         return true;
+    }
+
+    // An item of `names` up to its comma: a name with its namespace (1, its own name is 2) or anything else (3). The
+    // commas of a signature are inside the item: it holds the names of the parameters' classes, those of a CONCAT with
+    // brackets of their own (`STRING[10]`)
+    private static final Pattern NAME_ITEM = Pattern.compile("\\s*(?:([a-zA-Z]\\w*\\.([a-zA-Z]\\w*)(?:\\[(?:[\\w\\s.,?(){}]|\\[[\\w,]*])*+])?)\\s*|([^,]*))(?:,|$)");
+
+    // A name with its namespace is a canonical name, a property's or an action's with its signature or without;
+    // anything else is looked for in the element's own name, as in the server's tool of the same name
+    private static @NotNull List<NameFilter> parseNames(@NotNull String csv) {
+        return ContainerUtil.mapNotNull(NAME_ITEM.matcher(csv).results().toList(), item -> {
+            if (item.group(1) != null)
+                return new NameFilter(item.group(2), null, item.group(1).replaceAll("\\s", ""));
+            String token = item.group(3).trim();
+            return token.isEmpty() ? null : parseMatcher(token);
+        });
     }
 
     private static @Nullable NameFilter parseMatcher(@NotNull String token) {
@@ -1699,7 +1715,7 @@ public class MCPSearchUtils {
     }
 
     private static boolean matchesNames(LSFMCPDeclaration stmt, List<NameFilter> nameFilters) {
-        return ContainerUtil.exists(LSFMCPDeclaration.getNameDeclarations(stmt), decl -> ContainerUtil.exists(nameFilters, f -> f.matches(decl.getDeclName())));
+        return ContainerUtil.exists(LSFMCPDeclaration.getNameDeclarations(stmt), decl -> ContainerUtil.exists(nameFilters, f -> f.matches(decl)));
     }
 
     private static boolean matchesCode(LSFMCPDeclaration stmt, List<NameFilter> containsFilters, GlobalSearchScope scope) {
@@ -1714,19 +1730,40 @@ public class MCPSearchUtils {
         final String word;
         final Pattern regex;
         private final String lowerWord; // matches runs on every key of the indices searched
+        private final @Nullable String canonicalName; // of a name given with its namespace; `word` is its own name then
 
         public boolean isWordStreamable() {
             return word != null && word.length() >= 3 && regex == null;
         }
 
         boolean matches(String hay) {
+            if (canonicalName != null)
+                return hay.equals(word);
             return (lowerWord == null || hay.toLowerCase(Locale.ROOT).contains(lowerWord)) &&
                     (regex == null || regex.matcher(hay).find());
         }
 
+        // The own name is checked first: the canonical one takes resolving the parameters' classes
+        boolean matches(LSFGlobalDeclaration<?, ?> decl) {
+            return matches(decl.getDeclName()) && (canonicalName == null || isCanonicalName(decl.getCanonicalName()));
+        }
+
+        private boolean isCanonicalName(String name) {
+            return name.equals(canonicalName) || name.startsWith(canonicalName + PropertyCanonicalNameUtils.signatureLBracket);
+        }
+
+        boolean isWholeName(LSFGlobalDeclaration<?, ?> decl) {
+            return canonicalName == null ? decl.getDeclName().equalsIgnoreCase(word) : matches(decl);
+        }
+
         NameFilter(String word, Pattern regex) {
+            this(word, regex, null);
+        }
+
+        NameFilter(String word, Pattern regex, @Nullable String canonicalName) {
             this.word = word;
             this.regex = regex;
+            this.canonicalName = canonicalName;
             this.lowerWord = word != null ? word.toLowerCase(Locale.ROOT) : null;
         }
     }

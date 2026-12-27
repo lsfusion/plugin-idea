@@ -374,7 +374,7 @@ class McpToolset : com.intellij.mcpserver.McpToolset {
         )
         scope: JsonValueArg? = null,
         @McpDescription(
-            description = "Element name filter as CSV (comma-separated) or a list of strings. Word if valid ID, else Java regex."
+            description = "Element name filter as CSV (comma-separated) or a list of strings. A word (`sum`) is a part of the element's own name, in any case; a name with its namespace (`MyNS.sum`, `MyNS.MyClass`) is the whole canonical name, of a property or an action with its signature (`MyNS.sum[MyNS.MyClass]`) or without; anything else is a Java regex found in the element's own name."
         )
         names: JsonValueArg? = null,
         @McpDescription(
