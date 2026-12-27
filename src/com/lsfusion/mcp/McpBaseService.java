@@ -641,7 +641,10 @@ public abstract class McpBaseService extends RestService {
                         .put("extends", new JSONObject()
                                 .put("type", "array")
                                 .put("items", codePartSchema)
-                                .put("description", "Extensions of the element, each with its own `location`, `code` and `metacodeStack`: the implementations of an `ABSTRACT` property or action (`+=`, `ACTION+`), `EXTEND` statements and form `DESIGN`s. Looked up in all of `scope`, also outside `modules`.")));
+                                .put("description", "Extensions of the element, each with its own `location`, `code` and `metacodeStack`: the implementations of an `ABSTRACT` property or action (`+=`, `ACTION+`), `EXTEND` statements and form `DESIGN`s. Looked up in all of `scope`, also outside `modules`. Only the first ones, the same limit for each element, or none if the answer does not fit into `maxSymbols` with all of them: `extendsTotal` is then their number."))
+                        .put("extendsTotal", new JSONObject()
+                                .put("type", "integer")
+                                .put("description", "How many extensions the element has, when `extends` does not hold them all for lack of room: raise `maxSymbols` or narrow the search to get them.")));
 
         JSONObject outputSchema = new JSONObject()
                 .put("type", "object")
@@ -662,7 +665,7 @@ public abstract class McpBaseService extends RestService {
         return new JSONObject()
                 .put("name", TOOL_NAME)
                 .put("description",
-                        "Find and inspect lsFusion elements. Results are prioritized (first what the given `modules` declare or extend and what `names` gives whole, then the rest; in each, modules/classes > properties > actions > forms > others) and automatically truncated to a 'brief' (keeping key parts) to fit maxSymbols. When nothing matches, `items` is empty: search with fewer filters to explore. A found `ABSTRACT` property or action comes with all its implementations in `extends`: they are looked up in all of `scope`, also outside `modules`.")
+                        "Find and inspect lsFusion elements. Results are prioritized (first what the given `modules` declare or extend and what `names` gives whole, then the rest; in each, modules/classes > properties > actions > forms > others) and automatically truncated to a 'brief' (keeping key parts) to fit maxSymbols. When nothing matches, `items` is empty: search with fewer filters to explore. A found `ABSTRACT` property or action comes with all its implementations in `extends` (if they do not fit, only with the first ones or none, and their number in `extendsTotal`): they are looked up in all of `scope`, also outside `modules`.")
                 .put("inputSchema", inputSchema)
                 .put("outputSchema", outputSchema);
     }

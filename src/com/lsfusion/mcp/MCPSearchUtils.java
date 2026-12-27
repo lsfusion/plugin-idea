@@ -115,15 +115,30 @@ public class MCPSearchUtils {
         private final @NotNull LSFMCPDeclaration decl;
         private final @NotNull List<LSFMCPStatement> withExtends;
         private final @NotNull JSONObject json;
-        private final int jsonSize;
+        private final int jsonSize; // without the extends: they get the room that all the selected statements leave
 
         // extendsScope is `scope`, not narrowed by `modules` (see Filter)
-        // sizeLimit - the room left in maxSymbols: a json over it is cut off from the result, so it is not built in full
+        // sizeLimit - the room left in maxSymbols: the extends past it never fit, so the json is built without them
         private SelectedStatement(@NotNull LSFMCPDeclaration decl, GlobalSearchScope extendsScope, int sizeLimit) {
             this.decl = decl;
             this.withExtends = getElementWithExtends(decl, extendsScope);
             this.json = getJsonFromStatement(decl, withExtends, 1, sizeLimit);
-            this.jsonSize = this.json.toString().length();
+            this.jsonSize = cutExtends(this.json, 0).toString().length();
+        }
+
+        private int getExtendsTotal() {
+            return withExtends.size() - 1;
+        }
+
+        // The json with the first maxExtends of the extends only, and with their number if there are more
+        private JSONObject cutExtends(JSONObject json, int maxExtends) {
+            if (getExtendsTotal() <= maxExtends)
+                return json;
+            JSONObject cut = new JSONObject(json, JSONObject.getNames(json)).put("extendsTotal", getExtendsTotal());
+            JSONArray extend = (JSONArray) cut.remove("extends");
+            for (int i = 0; extend != null && i < Math.min(maxExtends, extend.length()); i++)
+                cut.append("extends", extend.get(i));
+            return cut;
         }
 
         // write actions run during the search (see readAction), so the statement may have changed since it was selected
@@ -186,16 +201,17 @@ public class MCPSearchUtils {
         List<Filter> filters = searchElements(project, query, state, searchDeadlineMillis, callCancelled, timeoutHit, errors);
         checkCallCancelled(callCancelled);
 
-        List<SelectedStatement> bestStatements = new ArrayList<>();
-        JSONArray best = sortAndTruncate(state, bestStatements);
-        boolean cut = state.isCut();
+        List<SelectedStatement> bestStatements = sortAndTruncate(state);
+        int maxExtends = getMaxExtends(bestStatements, maxSymbols);
+        JSONArray best = new JSONArray(ContainerUtil.map(bestStatements, st -> st.cutExtends(st.json, maxExtends)));
+        boolean cut = state.isCut() || ContainerUtil.exists(bestStatements, st -> st.getExtendsTotal() > maxExtends);
 
         int bestTotal = best.toString().length();
 
         // 1) First, try to expand shortCode for the selected set under maxSymbols.
         if (bestTotal < maxSymbols) {
             try {
-                JSONArray expanded = tryExpandShortCodeUntilBudget(bestStatements, maxSymbols, stopPostProcessing);
+                JSONArray expanded = tryExpandShortCodeUntilBudget(bestStatements, maxExtends, maxSymbols, stopPostProcessing);
                 if (expanded != null) {
                     best = expanded;
                     bestTotal = expanded.toString().length();
@@ -278,9 +294,9 @@ public class MCPSearchUtils {
         return filters;
     }
 
-    private static JSONArray sortAndTruncate(SearchState state, List<SelectedStatement> bestStatements) {
+    private static List<SelectedStatement> sortAndTruncate(SearchState state) {
         int currentTotalSymbols = 0;
-        JSONArray best = new JSONArray();
+        List<SelectedStatement> best = new ArrayList<>();
 
         // a task the search has stopped may still be adding a statement (exec.shutdownNow() does not wait for it)
         synchronized (state) {
@@ -290,12 +306,25 @@ public class MCPSearchUtils {
                     if (currentTotalSymbols > state.maxSymbols)
                         return best;
 
-                    best.put(selSt.json);
-                    bestStatements.add(selSt);
+                    best.add(selSt);
                 }
             }
         }
         return best;
+    }
+
+    // The greatest limit of the extends, the same for each statement, that the statements fit into maxSymbols with, as in
+    // the server's tool of the same name. Without the extends they do (see sortAndTruncate)
+    private static int getMaxExtends(List<SelectedStatement> statements, int maxSymbols) {
+        int fits = 0, over = statements.stream().mapToInt(SelectedStatement::getExtendsTotal).max().orElse(0) + 1;
+        for (int limit = over - 1; over - fits > 1; limit = (fits + over) / 2) { // all of them first
+            int maxExtends = limit;
+            if (statements.stream().mapToInt(st -> st.cutExtends(st.json, maxExtends).toString().length()).sum() <= maxSymbols)
+                fits = limit;
+            else
+                over = limit;
+        }
+        return fits;
     }
 
     private static String getMetaReason(boolean timeoutHit, boolean maxSymbolsHit, boolean nonMatchingAdded) {
@@ -960,6 +989,7 @@ public class MCPSearchUtils {
     }
 
     private static @Nullable JSONArray tryExpandShortCodeUntilBudget(@NotNull List<SelectedStatement> selected,
+                                                                    int maxExtends,
                                                                     int maxSymbols,
                                                                     @NotNull BooleanSupplier stop) {
         // Rebuild the same set of statements with progressively larger "keepPrefixLength" values
@@ -976,7 +1006,7 @@ public class MCPSearchUtils {
                     int curFactor = factor;
                     int room = maxSymbols - totalLen;
                     // a changed statement keeps the json computed when it was selected
-                    JSONObject json = postReadAction(stop, () -> st.isValid() ? getJsonFromStatement(st.decl, st.withExtends, curFactor, room) : st.json);
+                    JSONObject json = st.cutExtends(postReadAction(stop, () -> st.isValid() ? getJsonFromStatement(st.decl, ContainerUtil.getFirstItems(st.withExtends, maxExtends + 1), curFactor, room) : st.json), maxExtends);
                     cur.put(json);
                     totalLen += json.toString().length();
                     if (totalLen > maxSymbols) {
@@ -1393,7 +1423,7 @@ public class MCPSearchUtils {
     }
 
     // Once the json is over sizeLimit, the code of the remaining extends is not added: the json is longer than
-    // sizeLimit all the same, and the caller cuts it off
+    // sizeLimit all the same, and the caller cuts it or its extends off
     private static @NotNull JSONObject getJsonFromStatement(LSFMCPDeclaration decl,
                                                             List<LSFMCPStatement> withExtends,
                                                             int shortCodeFactor,
