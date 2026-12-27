@@ -761,8 +761,8 @@ public class MCPSearchUtils {
             return new Filter(searchScope,
                     baseScope,
                     givenScope,
-                    parseMatchersCsv(csvParam(query, "names", paramPrefix)),
-                    parseMatchersCsv(csvParam(query, "contains", paramPrefix)),
+                    ContainerUtil.mapNotNull(parseCsv(csvParam(query, "names", paramPrefix)), MCPSearchUtils::parseMatcher),
+                    ContainerUtil.mapNotNull(parseCsv(csvParam(query, "contains", paramPrefix)), MCPSearchUtils::parseMatcher),
                     parseElementTypes(csvParam(query, "elementTypes", paramPrefix)),
                     new QueryTargets(classes, related));
         });
@@ -1028,26 +1028,14 @@ public class MCPSearchUtils {
         return true;
     }
 
-    private static @NotNull List<NameFilter> parseMatchersCsv(@Nullable String csv) {
-        List<NameFilter> res = new ArrayList<>();
-        for (String token : parseCsv(csv)) {
-            if (token.isEmpty()) continue;
-
-            if (isWordSearch(token)) {
-                res.add(new NameFilter(token, null));
-            } else {
-                Pattern pattern = null;
-                try {
-                    pattern = Pattern.compile(token);
-                } catch (Exception ignore) {
-                    // ignore invalid regex
-                }
-                if (pattern != null) {
-                    res.add(new NameFilter(null, pattern));
-                }
-            }
+    private static @Nullable NameFilter parseMatcher(@NotNull String token) {
+        if (isWordSearch(token))
+            return new NameFilter(token, null);
+        try {
+            return new NameFilter(null, Pattern.compile(token));
+        } catch (Exception ignore) {
+            return null; // ignore invalid regex
         }
-        return res;
     }
 
     // A CSV parameter of a filter object. Agents often send a list of strings instead: it means the same as the
@@ -1540,8 +1528,8 @@ public class MCPSearchUtils {
         // (see run)
         return PsiSearchScopeUtil.isInScope(scope, stmt) &&
                 (filter.elementTypes().isEmpty() || ((t = stmt.getMCPType()) != null && filter.elementTypes().contains(t))) &&
-                (filter.nameFilters().isEmpty() || matchesNameFilters(stmt, filter.nameFilters(), scope, false)) &&
-                (filter.containsFilters().isEmpty() || matchesNameFilters(stmt, filter.containsFilters(), scope, true)) &&
+                (filter.nameFilters().isEmpty() || matchesNames(stmt, filter.nameFilters())) &&
+                (filter.containsFilters().isEmpty() || matchesCode(stmt, filter.containsFilters(), scope)) &&
                 (classDecls == null || matchesClassesFilter(stmt, classDecls, scope));
     }
 
@@ -1710,33 +1698,12 @@ public class MCPSearchUtils {
         }
     }
 
-    private static boolean matchesNameFilters(LSFMCPDeclaration stmt, List<NameFilter> nameFilters, GlobalSearchScope scope, boolean inCode) {
-        List<String> names = null;
-        List<String> code = null;
-        for (NameFilter f : nameFilters) {
-            List<String> hays;
-            if(inCode) {
-                if(code == null)
-                    code = getElementCodeWithExtends(stmt, scope);
-                hays = code;
-            } else {
-                if(names == null) {
-                    names = ApplicationManager.getApplication().runReadAction((Computable<List<String>>) () -> {
-                        List<String> result = new ArrayList<>();
-                        Collection<LSFGlobalDeclaration<?, ?>> decls = LSFMCPDeclaration.getNameDeclarations(stmt);
-                        for( LSFGlobalDeclaration<?, ?> d : decls) {
-                            result.add(d.getDeclName());
-                        }
-                        return result;
-                    });
-                }
-                hays = names;
-            }
-            for(String hay : hays)
-                if (f.matches(hay))
-                    return true;
-        }
-        return false;
+    private static boolean matchesNames(LSFMCPDeclaration stmt, List<NameFilter> nameFilters) {
+        return ContainerUtil.exists(LSFMCPDeclaration.getNameDeclarations(stmt), decl -> ContainerUtil.exists(nameFilters, f -> f.matches(decl.getDeclName())));
+    }
+
+    private static boolean matchesCode(LSFMCPDeclaration stmt, List<NameFilter> containsFilters, GlobalSearchScope scope) {
+        return ContainerUtil.exists(getElementCodeWithExtends(stmt, scope), code -> ContainerUtil.exists(containsFilters, f -> f.matches(code)));
     }
 
     // endregion
