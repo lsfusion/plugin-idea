@@ -2000,8 +2000,8 @@ formOptionColumns ::= COLUMNS (stringLiteral)? LBRAC nonEmptyGroupObjectUsageLis
 formOptionForce ::= classViewType
 formOptionCustomView ::= propertyCustomView
 // not pinned on PIVOT: a form-level PIVOT statement may follow the last property options
-formOptionPivot ::= PIVOT (SUM | MAX | MIN | formOptionPivotLast | formOptionPivotFormula)
-formOptionPivotLast ::= LAST DESC? LBRAC formCalcPropertyObject (COMMA formCalcPropertyObject)* RBRAC {pin = 1}
+formOptionPivot ::= PIVOT (SUM | MAX | MIN | formOptionPivotOrders | formOptionPivotFormula)
+formOptionPivotOrders ::= LAST DESC? LBRAC formCalcPropertyObject (COMMA formCalcPropertyObject)* RBRAC {pin = 1}
 formOptionPivotFormula ::= FORMULA stringLiteral LBRAC (formPropertyDrawUsage (COMMA formPropertyDrawUsage)*)? RBRAC {pin = 1}
 formOptionToDraw ::= DRAW groupObjectUsage {pin = 1}
 formOptionEventId ::= EVENTID stringLiteral {pin = 1}
