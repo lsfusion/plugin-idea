@@ -57,6 +57,7 @@
             <li>The <code>FILTER</code> option of a property in <code>PROPERTIES</code> of a form no longer takes <code>USER</code> or <code>FIXED</code>, as in the platform: it always adds a user filter, and a fixed one is given in the <code>FILTERS</code> block</li>
             <li>Support the <code>PIVOT ORDER</code> option of a property in <code>PROPERTIES</code> of a form, as in <code>monthName COLUMN PIVOT ORDER (monthNumber(s))</code></li>
             <li>Faster search by <code>contains</code> in the <code>lsfusion_find_elements</code> MCP tool. A word in <code>contains</code> is found as a part of the code whatever the case in any element: in elements other than modules, classes, properties, actions and forms it was found only as a whole word in the same case</li>
+            <li>The annotations <code>@@nopolicy</code>, <code>@@ui</code>, <code>@@noui</code>, <code>@@inputlist</code> and <code>@@noinputlist</code> are no longer marked as errors</li>
         </ul>
     ]]>
     </change-notes>

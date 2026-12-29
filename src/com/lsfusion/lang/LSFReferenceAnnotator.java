@@ -1609,7 +1609,7 @@ public class LSFReferenceAnnotator extends LSFVisitor implements Annotator {
         }
     }
 
-    private static final List<String> supportedAnnotations = Arrays.asList("api", "noauth", "deprecated");
+    private static final List<String> supportedAnnotations = Arrays.asList("api", "nopolicy", "noauth", "ui", "noui", "inputlist", "noinputlist", "deprecated");
     @Override
     public void visitAnnotationSetting(@NotNull LSFAnnotationSetting annotation) {
         LSFSimpleName simpleName = annotation.getSimpleName();
