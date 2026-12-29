@@ -118,14 +118,16 @@ public class MCPSearchUtils {
         private final @NotNull List<LSFMCPStatement> withExtends;
         private final @NotNull JSONObject json;
         private final int jsonSize; // without the extends: they get the room that all the selected statements leave
+        private final int priority;
 
         // extendsScope is `scope`, not narrowed by `modules` (see Filter)
         // sizeLimit - the room left in maxSymbols: the extends past it never fit, so the json is built without them
-        private SelectedStatement(@NotNull LSFMCPDeclaration decl, GlobalSearchScope extendsScope, int sizeLimit) {
+        private SelectedStatement(@NotNull LSFMCPDeclaration decl, GlobalSearchScope extendsScope, int sizeLimit, int priority) {
             this.decl = decl;
             this.withExtends = getElementWithExtends(decl, extendsScope);
             this.json = getJsonFromStatement(decl, withExtends, 1, sizeLimit);
             this.jsonSize = cutExtends(this.json, 0).toString().length();
+            this.priority = priority;
         }
 
         private int getExtendsTotal() {
@@ -302,14 +304,14 @@ public class MCPSearchUtils {
 
         // a task the search has stopped may still be adding a statement (exec.shutdownNow() does not wait for it)
         synchronized (state) {
-            for (int p = 1; p <= Math.min(PRIORITIES, state.cutPriority); p++) {
-                for (SelectedStatement selSt : state.statementsByPriority[p]) {
-                    currentTotalSymbols += selSt.jsonSize;
-                    if (currentTotalSymbols > state.maxSymbols)
-                        return best;
+            List<SelectedStatement> statements = new ArrayList<>(state.selected.values());
+            statements.sort(Comparator.comparingInt(selSt -> selSt.priority)); // those of one priority stay in the order they were found
+            for (SelectedStatement selSt : statements) {
+                currentTotalSymbols += selSt.jsonSize;
+                if (currentTotalSymbols > state.maxSymbols)
+                    return best;
 
-                    best.add(selSt);
-                }
+                best.add(selSt);
             }
         }
         return best;
@@ -368,7 +370,7 @@ public class MCPSearchUtils {
                 int p = (ContainerUtil.exists(filters, f -> f.isNamed(st) && matchesAllFilters(st, f)) ? 0 : REST) + getPriority(st.getMCPType());
                 int room = state.room(p);
                 if (room > 0) // else nothing of this priority fits into maxSymbols any more
-                    state.add(p, new SelectedStatement(st, filter.baseScope(), room));
+                    state.add(new SelectedStatement(st, filter.baseScope(), room, p));
             }
             seen.add(st); // only now: a task may be stopped or restarted before it, and another one has to process st then
             return true; // continue search
@@ -1919,9 +1921,7 @@ public class MCPSearchUtils {
 
         // The found statements: each filter object evaluates every statement its tasks reach (an OR), so a statement several
         // of them match is added by the first one
-        private final Set<LSFMCPDeclaration> selected = new HashSet<>();
-
-        final List<SelectedStatement>[] statementsByPriority = new List[PRIORITIES + 1];
+        private final Map<LSFMCPDeclaration, SelectedStatement> selected = new LinkedHashMap<>();
 
         final int maxSymbols;
 
@@ -1936,12 +1936,8 @@ public class MCPSearchUtils {
             for (int i = 0; i <= PRIORITIES; i++) {
                 symbolsByPriority[i] = new AtomicInteger(0);
                 pendingTasksByPriority[i] = new AtomicInteger(0);
-                statementsByPriority[i] = new ArrayList<>();
             }
         }
-
-        // Where the result is cut: after the kept statements of cutPriority (see add)
-        int cutPriority = PRIORITIES + 1;
 
         // Whether what matched is larger than maxSymbols, so that not all of it is in the result: a statement did not
         // fit when it was found (see add), or the statements found after it that go before it in the result have
@@ -1960,21 +1956,14 @@ public class MCPSearchUtils {
         }
 
         synchronized boolean isSelected(LSFMCPDeclaration decl) {
-            return selected.contains(decl);
+            return selected.containsKey(decl);
         }
 
-        // A statement that does not fit is not kept, only counted, so that the threshold falls as before. The result
-        // ends where it would have stood, as it did when the statement was kept: what was found later and goes after
-        // it in the result has no room either, so of its priority only the statements before it are kept, but what
-        // was found before and goes after it, the statements of lower priorities, does, and cutPriority leaves it out.
-        synchronized void add(int p, SelectedStatement selSt) {
-            if (!selected.add(selSt.decl))
+        // One that does not fit is added too: the result ends before it (see sortAndTruncate)
+        synchronized void add(SelectedStatement selSt) {
+            if (selected.putIfAbsent(selSt.decl, selSt) != null)
                 return;
-            if (selSt.jsonSize <= room(p))
-                statementsByPriority[p].add(selSt);
-            else if (p < cutPriority)
-                cutPriority = p;
-            symbolsByPriority[p].addAndGet(selSt.jsonSize);
+            symbolsByPriority[selSt.priority].addAndGet(selSt.jsonSize);
             updateThreshold();
         }
 
