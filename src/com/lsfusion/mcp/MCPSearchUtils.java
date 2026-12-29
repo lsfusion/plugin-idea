@@ -29,6 +29,7 @@ import com.intellij.psi.search.ProjectScope;
 import com.intellij.psi.search.PsiSearchScopeUtil;
 import com.intellij.psi.util.PsiTreeUtil;
 import com.intellij.util.MergeQuery;
+import com.intellij.util.PairProcessor;
 import com.intellij.util.Processor;
 import com.intellij.util.Query;
 import com.intellij.util.containers.ContainerUtil;
@@ -81,8 +82,10 @@ public class MCPSearchUtils {
         LSFMCPDeclaration.ElementType.ACTION,
         LSFMCPDeclaration.ElementType.FORM);
 
-    private static final int PRIORITIES = 10; // 1 is the highest
-    private static final int REST = 5; // added to the priority of what the call does not name (see Filter.isNamed)
+    private static final int TYPES = 5; // the priorities of the types (see getPriority)
+    private static final int STEPS = 10; // the steps from what the call gives that are told apart, the last one with all beyond it
+    private static final int REST = STEPS * TYPES; // added to the priority of what the call does not name (see Filter.isNamed)
+    private static final int PRIORITIES = 2 * REST; // 1 is the highest
 
     private static int getPriority(LSFMCPDeclaration.ElementType type) {
         if (type == null) return 5;
@@ -289,7 +292,7 @@ public class MCPSearchUtils {
         TaskSubmitter submit = createSubmit(exec, state, errors, indicator);
 
         for (Filter filter : filters)
-            run(project, filters, filter, state, submit);
+            run(project, filter, state, submit);
         state.allSubmitted();
 
         // Wait for all tasks to complete (but keep a reserve for post-processing)
@@ -355,24 +358,29 @@ public class MCPSearchUtils {
         return resultObject;
     }
 
-    private static Processor<LSFMCPDeclaration> createSearchProcessor(SearchState state, List<Filter> filters, Filter filter) {
-        // Per filter object: a statement another filter object rejected can match this one
-        Set<LSFMCPDeclaration> seen = Collections.newSetFromMap(new ConcurrentHashMap<>());
-        return st -> {
+    // Takes a statement the search has reached, with the steps to it from what the call gives; false stops the search
+    private static PairProcessor<LSFMCPDeclaration, Integer> createSearchProcessor(SearchState state, Filter filter) {
+        // Per filter object: a statement another filter object rejected can match this one, or go higher by it. With the
+        // steps: a statement reached again by fewer of them is processed again
+        Map<LSFMCPDeclaration, Integer> seen = new ConcurrentHashMap<>();
+        return (st, steps) -> {
             if (state.stopRequested.get()) {
                 return false;
             }
             assert getStatement(st) == st; // is not extend
-            if (state.isSelected(st) || seen.contains(st))
-                return true; // already in the result / already processed
+            Integer seenSteps = seen.get(st);
+            if (seenSteps != null && seenSteps <= steps)
+                return true; // already processed
 
-            if (matchesFilters(st, filter) && matchesClasses(st, filter)) {
-                int p = (ContainerUtil.exists(filters, f -> f.isNamed(st) && matchesFilters(st, f) && matchesClasses(st, f)) ? 0 : REST) + getPriority(st.getMCPType());
+            Integer classSteps = matchesFilters(st, filter) ? getClassSteps(st, filter) : null;
+            if (classSteps != null) {
+                // the nearest to what the call gives go first, the equally near ones by type
+                int p = (filter.isNamed(st) ? 0 : REST) + Math.min(steps + classSteps, STEPS - 1) * TYPES + getPriority(st.getMCPType());
                 int room = state.room(p);
-                if (room > 0) // else nothing of this priority fits into maxSymbols any more
+                if (room > 0 && !state.isSelected(st, p)) // else it is there already, or nothing of this priority fits into maxSymbols any more
                     state.add(new SelectedStatement(st, filter.baseScope(), room, p));
             }
-            seen.add(st); // only now: a task may be stopped or restarted before it, and another one has to process st then
+            seen.merge(st, steps, Math::min); // only now: a task may be stopped or restarted before it, and another one has to process st then
             return true; // continue search
         };
     }
@@ -600,21 +608,15 @@ public class MCPSearchUtils {
     // the `used` ones only, so `both` runs the two traversals. What a traversal reaches is the result, no statement
     // is checked against the elements afterwards: that check runs the traversal backwards, and along `used` - a search
     // for references per statement - it costs far more than the forward run.
-    private static void submitRelatedTasks(Project project, Filter filter, Processor<LSFMCPDeclaration> processor, TaskSubmitter submit) {
+    private static void submitRelatedTasks(Project project, Filter filter, PairProcessor<LSFMCPDeclaration, Integer> processor, TaskSubmitter submit) {
         QueryTargets targets = filter.targets();
-        // Visited marks per direction, shared by the traversals of all related elements
-        Map<Direction, Set<LSFMCPDeclaration>> visited = new EnumMap<>(Direction.class);
-        for (Direction dir : List.of(Direction.USES, Direction.USED))
-            visited.put(dir, Collections.newSetFromMap(new ConcurrentHashMap<>()));
         if (targets.relatedDirection != Direction.USED)
-            for (SmartPsiElementPointer<LSFMCPDeclaration> start : targets.related)
-                submit.submit(1, () -> streamRelated(project, start, cur -> nextUses(cur, filter.baseScope()), processor, visited.get(Direction.USES))); // read actions per node inside
+            submit.submit(1, () -> streamRelated(project, targets.related, cur -> nextUses(cur, filter.baseScope()), processor)); // read actions per node inside
         if (targets.relatedDirection == Direction.USES)
             return;
 
         if (filter.searchScope() == filter.baseScope()) { // no `modules` (see Filter)
-            for (SmartPsiElementPointer<LSFMCPDeclaration> start : targets.related)
-                submit.submit(1, () -> streamRelated(project, start, cur -> nextUsed(cur, filter.baseScope()), processor, visited.get(Direction.USED)));
+            submit.submit(1, () -> streamRelated(project, targets.related, cur -> nextUsed(cur, filter.baseScope()), processor));
             return;
         }
 
@@ -625,9 +627,11 @@ public class MCPSearchUtils {
         // per statement costs far more and, for a widely used element, goes through most of a large project. The two
         // differ where the search accepts a reference that resolves to another element (an overload, for example): such
         // a step is not made. The result is kept up to date as the run goes, not computed after it: with many modules
-        // the run is long, and what it has found by the deadline is answered.
+        // the run is long, and what it has found by the deadline is answered. A statement is passed on
+        // again when a shorter way to it is found.
         Set<LSFMCPDeclaration> collected = Collections.newSetFromMap(new ConcurrentHashMap<>()); // the statements run from
         UsedReach reach = new UsedReach();
+        Processor<LSFMCPDeclaration> usedProcessor = st -> processor.process(st, reach.getSteps(st));
         // The related elements are reached before the run, so that it passes on what it finds from the start (the
         // executor takes the tasks of a priority in the order they are submitted); reached later, they would only find
         // more at once
@@ -637,9 +641,9 @@ public class MCPSearchUtils {
                 for (SmartPsiElementPointer<LSFMCPDeclaration> start : targets.related) {
                     LSFMCPDeclaration decl = start.getElement();
                     if (decl != null)
-                        reach.reach(decl, found);
+                        reach.reach(decl, 0, found);
                 }
-                processFound(found, processor);
+                processFound(found, usedProcessor);
             });
         });
         List<SmartPsiElementPointer<LSFFile>> filePointers = ApplicationManager.getApplication().runReadAction((Computable<List<SmartPsiElementPointer<LSFFile>>>) () ->
@@ -652,7 +656,7 @@ public class MCPSearchUtils {
                             : ContainerUtil.map(LSFMCPDeclaration.getMCPDeclarations(file), st -> SmartPointerManager.createPointer(st));
                 });
                 for (SmartPsiElementPointer<LSFMCPDeclaration> statement : statements)
-                    if (!collectUses(project, statement, filter.baseScope(), collected, reach, processor))
+                    if (!collectUses(project, statement, filter.baseScope(), collected, reach, usedProcessor))
                         return;
             });
         }
@@ -663,23 +667,32 @@ public class MCPSearchUtils {
     // steps again, which changes nothing.
     private static final class UsedReach {
         private final Map<LSFMCPDeclaration, Set<LSFMCPDeclaration>> usedBy = new HashMap<>();
-        private final Set<LSFMCPDeclaration> reached = new HashSet<>();
+        private final Map<LSFMCPDeclaration, Integer> reached = new HashMap<>(); // with the steps
 
-        // user uses used; adds to `found` the statements reaching a related element from now on
-        synchronized void step(LSFMCPDeclaration used, LSFMCPDeclaration user, Collection<LSFMCPDeclaration> found) {
-            usedBy.computeIfAbsent(used, k -> new HashSet<>()).add(user);
-            if (reached.contains(used))
-                reach(user, found);
+        synchronized int getSteps(LSFMCPDeclaration decl) {
+            return reached.get(decl);
         }
 
-        synchronized void reach(LSFMCPDeclaration decl, Collection<LSFMCPDeclaration> found) {
+        // user uses used; adds to `found` the statements reaching a related element from now on, or by fewer steps
+        synchronized void step(LSFMCPDeclaration used, LSFMCPDeclaration user, Collection<LSFMCPDeclaration> found) {
+            usedBy.computeIfAbsent(used, k -> new HashSet<>()).add(user);
+            Integer steps = reached.get(used);
+            if (steps != null)
+                reach(user, steps + 1, found);
+        }
+
+        synchronized void reach(LSFMCPDeclaration decl, int declSteps, Collection<LSFMCPDeclaration> found) {
             Deque<LSFMCPDeclaration> dq = new ArrayDeque<>();
             dq.add(decl);
-            while (!dq.isEmpty()) {
-                LSFMCPDeclaration cur = dq.removeFirst();
-                if (reached.add(cur)) {
-                    found.add(cur);
-                    dq.addAll(usedBy.getOrDefault(cur, Collections.emptySet()));
+            for (int steps = declSteps; !dq.isEmpty(); steps++) {
+                int curSteps = Math.min(steps, STEPS - 1); // more are not told apart, so fewer of them change nothing
+                for (int left = dq.size(); left > 0; left--) { // those as many steps from `decl`
+                    LSFMCPDeclaration cur = dq.removeFirst();
+                    if (curSteps < reached.getOrDefault(cur, STEPS)) {
+                        reached.put(cur, curSteps);
+                        found.add(cur);
+                        dq.addAll(usedBy.getOrDefault(cur, Collections.emptySet()));
+                    }
                 }
             }
         }
@@ -881,7 +894,6 @@ public class MCPSearchUtils {
     }
 
     private static void run(@NotNull Project project,
-                            @NotNull List<Filter> filters,
                             @NotNull Filter filter,
                             @NotNull SearchState state,
                             @NotNull TaskSubmitter firstSubmit) {
@@ -892,14 +904,15 @@ public class MCPSearchUtils {
         QueryTargets targets = filter.targets();
 
         // Shared processor that applies all filters and returns false to stop the current iteration
-        final Processor<LSFMCPDeclaration> searchProcessor = createSearchProcessor(state, filters, filter);
+        final PairProcessor<LSFMCPDeclaration, Integer> stepProcessor = createSearchProcessor(state, filter);
+        final Processor<LSFMCPDeclaration> searchProcessor = st -> stepProcessor.process(st, 0);
         // The same for the tasks that search for the rest: a statement there is no more room for is not even matched
         final Processor<LSFMCPDeclaration> processor = st -> state.room(REST + getPriority(st.getMCPType())) > 0 ? searchProcessor.process(st) : !state.stopRequested.get();
 
         // The related traversal reaches every related statement, and the processor has no check of its own for them
         // (see submitRelatedTasks): another iteration would only bring statements to reject
         if (!targets.related.isEmpty()) {
-            submitRelatedTasks(project, filter, searchProcessor, firstSubmit);
+            submitRelatedTasks(project, filter, stepProcessor, firstSubmit);
             return;
         }
 
@@ -1633,7 +1646,7 @@ public class MCPSearchUtils {
 
     // region Matching
 
-    // All the filters but the classes (see matchesClasses)
+    // All the filters but the classes (see getClassSteps)
     private static boolean matchesFilters(LSFMCPDeclaration stmt, Filter filter) {
         GlobalSearchScope scope = filter.searchScope();
         LSFMCPDeclaration.ElementType t;
@@ -1646,10 +1659,11 @@ public class MCPSearchUtils {
                 (filter.containsFilters().isEmpty() || matchesCode(stmt, filter.containsFilters(), scope));
     }
 
-    private static boolean matchesClasses(LSFMCPDeclaration stmt, Filter filter) {
+    // The steps up from the classes of the filter to the closest of those the statement takes; null - it takes none
+    private static @Nullable Integer getClassSteps(LSFMCPDeclaration stmt, Filter filter) {
         Set<LSFClassDeclaration> classDecls = filter.targets().getClasses();
-        if (classDecls == null) return true; // no filter
-        if (classDecls.isEmpty()) return false; // all filter classes are gone (see QueryTargets)
+        if (classDecls == null) return 0; // no filter
+        if (classDecls.isEmpty()) return null; // all filter classes are gone (see QueryTargets)
         // Resolve candidate declarations (can be several)
 
         boolean hasClasses = false;
@@ -1668,14 +1682,14 @@ public class MCPSearchUtils {
             }
         }
         if(hasClasses)
-            return ContainerUtil.exists(classDecls, new CustomClassSet(classes)::containsAll);
+            return classes.isEmpty() ? null : new CustomClassSet(classes).getStepsUp(classDecls);
 
         for(LSFMCPDeclaration useStmt : nextUses(stmt, filter.searchScope())) {
             for(LSFGlobalDeclaration<?, ?> use : LSFMCPDeclaration.getNameDeclarations(useStmt))
                 if (use instanceof LSFClassDeclaration && classDecls.contains(use))
-                    return true;
+                    return 0;
         }
-        return false;
+        return null;
     }
 
     private static boolean processStatement(LSFFullNameDeclaration element, Processor<LSFMCPDeclaration> out) {
@@ -1773,36 +1787,37 @@ public class MCPSearchUtils {
         static final RelatedStep SKIP = new RelatedStep(null, Collections.emptyList());
     }
 
-    // Streaming traversal along one direction, `next` being its step, with visited marks shared by the traversals in it
+    // Streaming traversal along one direction, `next` being its step: the nearest statements first
     private static void streamRelated(Project project,
-                                      SmartPsiElementPointer<LSFMCPDeclaration> start,
+                                      List<SmartPsiElementPointer<LSFMCPDeclaration>> starts,
                                       Function<LSFMCPDeclaration, Collection<LSFMCPDeclaration>> next,
-                                      Processor<LSFMCPDeclaration> out,
-                                      Set<LSFMCPDeclaration> visitedRelated) {
+                                      PairProcessor<LSFMCPDeclaration, Integer> out) {
+        Set<LSFMCPDeclaration> visitedRelated = new HashSet<>();
         // A separate read action per node (the traversal can be long, see readAction), the queue is kept outside
         // as smart pointers (see QueryTargets), so a restart after a write action repeats only the current node
-        Deque<SmartPsiElementPointer<LSFMCPDeclaration>> dq = new ArrayDeque<>();
-        dq.add(start);
-        while (!dq.isEmpty()) {
-            SmartPsiElementPointer<LSFMCPDeclaration> curPointer = dq.removeFirst();
-            RelatedStep step = readAction(project, () -> {
-                LSFMCPDeclaration cur = curPointer.getElement();
-                if (cur == null || visitedRelated.contains(cur)) // element is gone / already reached in this direction
-                    return RelatedStep.SKIP;
-                // emit enclosing statement
-                if (!out.process(cur)) return null;
-                List<SmartPsiElementPointer<LSFMCPDeclaration>> nextPointers = new ArrayList<>();
-                for (LSFMCPDeclaration neighbor : next.apply(cur)) {
-                    if (!visitedRelated.contains(neighbor))
-                        nextPointers.add(SmartPointerManager.createPointer(neighbor));
-                }
-                return new RelatedStep(cur, nextPointers);
-            });
-            if (step == null) return;
-            // marked only when fully processed, so a cancelled node is not lost; a concurrent traversal may
-            // process the same node meanwhile, but only one of them enqueues its neighbors
-            if (step.decl() != null && visitedRelated.add(step.decl()))
-                dq.addAll(step.next());
+        Deque<SmartPsiElementPointer<LSFMCPDeclaration>> dq = new ArrayDeque<>(starts);
+        for (int steps = 0; !dq.isEmpty(); steps++) {
+            int nodeSteps = steps;
+            for (int left = dq.size(); left > 0; left--) { // those as many steps from the starts
+                SmartPsiElementPointer<LSFMCPDeclaration> curPointer = dq.removeFirst();
+                RelatedStep step = readAction(project, () -> {
+                    LSFMCPDeclaration cur = curPointer.getElement();
+                    if (cur == null || visitedRelated.contains(cur)) // element is gone / already reached
+                        return RelatedStep.SKIP;
+                    // emit enclosing statement
+                    if (!out.process(cur, nodeSteps)) return null;
+                    List<SmartPsiElementPointer<LSFMCPDeclaration>> nextPointers = new ArrayList<>();
+                    for (LSFMCPDeclaration neighbor : next.apply(cur)) {
+                        if (!visitedRelated.contains(neighbor))
+                            nextPointers.add(SmartPointerManager.createPointer(neighbor));
+                    }
+                    return new RelatedStep(cur, nextPointers);
+                });
+                if (step == null) return;
+                // marked only when fully processed, so a cancelled node is not lost
+                if (step.decl() != null && visitedRelated.add(step.decl()))
+                    dq.addAll(step.next());
+            }
         }
     }
 
@@ -1914,7 +1929,7 @@ public class MCPSearchUtils {
         final AtomicInteger[] pendingTasksByPriority = new AtomicInteger[PRIORITIES + 1];
 
         // The found statements: each filter object evaluates every statement its tasks reach (an OR), so a statement several
-        // of them match is added by the first one
+        // of them match, or one is related by several ways, takes the highest of the priorities they give
         private final Map<LSFMCPDeclaration, SelectedStatement> selected = new LinkedHashMap<>();
 
         final int maxSymbols;
@@ -1949,14 +1964,20 @@ public class MCPSearchUtils {
             return maxSymbols - total;
         }
 
-        synchronized boolean isSelected(LSFMCPDeclaration decl) {
-            return selected.containsKey(decl);
+        // with this priority or a higher one
+        synchronized boolean isSelected(LSFMCPDeclaration decl, int p) {
+            SelectedStatement selSt = selected.get(decl);
+            return selSt != null && selSt.priority <= p;
         }
 
         // One that does not fit is added too: the result ends before it (see sortAndTruncate)
         synchronized void add(SelectedStatement selSt) {
-            if (selected.putIfAbsent(selSt.decl, selSt) != null)
+            if (isSelected(selSt.decl, selSt.priority))
                 return;
+            SelectedStatement lower = selected.remove(selSt.decl);
+            if (lower != null) // found before with a lower priority: moves up. The total does not fall: what it left no room for is not counted
+                symbolsByPriority[lower.priority].addAndGet(-Math.min(lower.jsonSize, selSt.jsonSize));
+            selected.put(selSt.decl, selSt);
             symbolsByPriority[selSt.priority].addAndGet(selSt.jsonSize);
             updateThreshold();
         }

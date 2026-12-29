@@ -2,6 +2,7 @@ package com.lsfusion.lang.classes;
 
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.search.GlobalSearchScope;
+import com.intellij.util.containers.ContainerUtil;
 import com.lsfusion.design.model.PropertyDrawView;
 import com.lsfusion.lang.psi.LSFGlobalResolver;
 import com.lsfusion.lang.psi.cache.ChildrenCache;
@@ -151,6 +152,28 @@ public class CustomClassSet implements LSFClassSet {
             if (recContainsAll(inhDecl, recursionGuard))
                 return true;
         return false;
+    }
+
+    // the fewest steps up from the given classes to a class of this set; null - it contains none of them
+    public Integer getStepsUp(Set<LSFClassDeclaration> decls) {
+        boolean hasObject = ContainerUtil.exists(classes, CustomClassSet::isObject); // the parent of those without one, with no EXTEND to tell it
+        Set<LSFClassDeclaration> reached = new HashSet<>(decls);
+        int steps = 0;
+        for (Set<LSFClassDeclaration> next = decls; !next.isEmpty(); steps++) {
+            if (!Collections.disjoint(classes, next))
+                return steps;
+            Set<LSFClassDeclaration> parents = new HashSet<>();
+            for (LSFClassDeclaration decl : next) {
+                Collection<LSFClassDeclaration> declParents = getParents(decl);
+                if (hasObject && declParents.isEmpty())
+                    return steps + 1;
+                for (LSFClassDeclaration parent : declParents)
+                    if (reached.add(parent))
+                        parents.add(parent);
+            }
+            next = parents;
+        }
+        return hasObject ? steps : null; // Object is met before, unless the parents are a cycle, in a code with errors
     }
 
     public boolean containsAll(CustomClassSet set) {
