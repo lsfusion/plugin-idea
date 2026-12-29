@@ -1,5 +1,7 @@
 package com.lsfusion.mcp;
 
+import com.intellij.find.TextSearchService;
+import com.intellij.find.impl.FindInProjectUtil;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.editor.Document;
@@ -15,6 +17,7 @@ import com.intellij.openapi.util.Computable;
 import com.intellij.openapi.util.Condition;
 import com.intellij.openapi.util.Conditions;
 import com.intellij.openapi.util.TextRange;
+import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
@@ -23,14 +26,13 @@ import com.intellij.psi.SmartPointerManager;
 import com.intellij.psi.SmartPsiElementPointer;
 import com.intellij.psi.search.GlobalSearchScope;
 import com.intellij.psi.search.ProjectScope;
-import com.intellij.psi.search.PsiSearchHelper;
 import com.intellij.psi.search.PsiSearchScopeUtil;
-import com.intellij.psi.search.UsageSearchContext;
 import com.intellij.psi.util.PsiTreeUtil;
 import com.intellij.util.MergeQuery;
 import com.intellij.util.Processor;
 import com.intellij.util.Query;
 import com.intellij.util.containers.ContainerUtil;
+import com.lsfusion.lang.LSFFileType;
 import com.lsfusion.lang.classes.CustomClassSet;
 import com.lsfusion.lang.classes.DataClass;
 import com.lsfusion.lang.classes.LSFClassSet;
@@ -752,17 +754,59 @@ public class MCPSearchUtils {
         }));
     }
 
-    private static boolean submitWordTasks(Project project, GlobalSearchScope searchScope, List<NameFilter> filters, Processor<LSFMCPDeclaration> processor, TaskSubmitter submit) {
-        if (filters.isEmpty()) return false;
-        boolean fullyStreamable = true;
-        for (NameFilter nf : filters) {
-            if (nf.isWordStreamable()) {
-                submit.submit(5, () -> readAction(project, () -> streamWord(project, nf, processor, searchScope)));
-            } else {
-                fullyStreamable = false;
+    // A statement matches `contains` if its text or the text of one of its extensions does (see matchesCode), so it is
+    // enough to go through the statements whose own text matches, the extensions among them. Their files are found
+    // without parsing: a match has the plain texts of its filter in it (see getPlainTexts), and the IDE's index of
+    // trigrams gives the files that can have a text. A file that index does not cover, and every file when a filter
+    // has no text to look up, is read
+    private static void submitCodeTasks(Project project, GlobalSearchScope searchScope, List<NameFilter> filters, Processor<LSFMCPDeclaration> processor, TaskSubmitter submit) {
+        List<List<String>> plainTexts = ContainerUtil.map(filters, filter -> getPlainTexts(project, filter));
+        // pointers, since the files are used in later read actions (see QueryTargets)
+        List<SmartPsiElementPointer<LSFFile>> filePointers = readAction(project, () -> {
+            Set<VirtualFile> indexed = getFilesWithPlainTexts(searchScope, plainTexts);
+            TextSearchService textSearch = TextSearchService.getInstance();
+            List<SmartPsiElementPointer<LSFFile>> pointers = new ArrayList<>();
+            for (LSFFile file : LSFFileUtils.getLsfFiles(searchScope)) {
+                VirtualFile virtualFile = file.getVirtualFile();
+                if (indexed == null || indexed.contains(virtualFile) || !textSearch.isInSearchableScope(virtualFile, project))
+                    pointers.add(SmartPointerManager.createPointer(file));
             }
+            return pointers;
+        });
+        for (SmartPsiElementPointer<LSFFile> filePointer : filePointers) {
+            submit.submit(5, () -> readAction(project, () -> {
+                LSFFile file = filePointer.getElement();
+                if (file == null) return;
+                // the index tells that the file has the trigrams of the texts, not the texts; a file is not parsed for its text
+                String text = file.getText();
+                if (!ContainerUtil.exists(plainTexts, texts -> ContainerUtil.and(texts, plain -> StringUtil.containsIgnoreCase(text, plain))))
+                    return;
+                for (LSFMCPStatement st : PsiTreeUtil.findChildrenOfType(file, LSFMCPStatement.class))
+                    if (ContainerUtil.exists(filters, f -> f.matches(LSFMCPStatement.getCode(st))) && !processStatement(st, processor))
+                        return;
+            }));
         }
-        return fullyStreamable;
+    }
+
+    // The texts that every match of the filter has in it, whatever the case: the word itself; of a regex, the plain
+    // characters outside its groups, classes and quantifiers, as the IDE's search in files takes them for its index
+    // (none when the regex has alternatives at the top level)
+    private static List<String> getPlainTexts(Project project, NameFilter filter) {
+        return StringUtil.split(filter.word != null ? filter.word : FindInProjectUtil.extractStringToFind(filter.regex.pattern(), project), " ");
+    }
+
+    // The files that have the trigrams of all the plain texts of one of the filters; null if a filter has no trigram to
+    // look up (it takes three letters or digits in a row), so that any file can have its match
+    private static @Nullable Set<VirtualFile> getFilesWithPlainTexts(GlobalSearchScope searchScope, List<List<String>> plainTexts) {
+        GlobalSearchScope scope = GlobalSearchScope.getScopeRestrictedByFileTypes(searchScope, LSFFileType.INSTANCE);
+        Set<VirtualFile> files = new HashSet<>();
+        for (List<String> texts : plainTexts)
+            if (TextSearchService.getInstance().processFilesWithText(String.join(" ", texts), file -> {
+                files.add(file);
+                return true;
+            }, scope) == TextSearchService.TextSearchResult.NO_TRIGRAMS)
+                return null;
+        return files;
     }
 
     // One filter object of the query (the root or an entry of `moreFilters`) with its names resolved. baseScope is
@@ -879,10 +923,12 @@ public class MCPSearchUtils {
             return;
         }
 
-        // Track which blocks are fully streamable while assembling iterations.
-        // Code filters are considered fully streamable only if ALL matchers are "word-only" with length >= 3.
-        // Code-based iterations (only for word length >= 3)
-        boolean containsFullyStreamable = submitWordTasks(project, searchScope, containsFilters, processor, submit);
+        // With `contains`, the code tasks reach every statement whose code matches (see submitCodeTasks): the other
+        // iterations would only bring statements to reject
+        if (!containsFilters.isEmpty()) {
+            submitCodeTasks(project, searchScope, containsFilters, processor, submit);
+            return;
+        }
 
         // Element-type iterations (only for index-backed types): the requested types or, without them, priorityTypes
         boolean typesFullyStreamable = submitTypeTasks(project, searchScope, elementTypes, nameFilters, processor, submit);
@@ -891,7 +937,7 @@ public class MCPSearchUtils {
         boolean classesFullyStreamable = submitClassTasks(project, searchScope, targets, processor, submit, isOnlyPropertiesClassesActions(elementTypes));
 
         // Per-file iterations (fallback) — run only if no block is fully streamable
-        if (!containsFullyStreamable && !classesFullyStreamable && !typesFullyStreamable) {
+        if (!classesFullyStreamable && !typesFullyStreamable) {
             submitFileTasks(project, searchScope, processor, submit);
         }
     }
@@ -902,15 +948,6 @@ public class MCPSearchUtils {
             onlyPropertiesClassesActions &= et.equals(LSFMCPDeclaration.ElementType.PROPERTY) || et.equals(LSFMCPDeclaration.ElementType.CLASS) || et.equals(LSFMCPDeclaration.ElementType.ACTION);
         }
         return onlyPropertiesClassesActions;
-    }
-
-    private static void streamWord(@NotNull Project project, NameFilter nf, Processor<LSFMCPDeclaration> processor, GlobalSearchScope searchScope) {
-        PsiSearchHelper helper = PsiSearchHelper.getInstance(project);
-        helper.processElementsWithWord((element, offsetInElement) -> processStatement(element, processor),
-                searchScope,
-                nf.word,
-                (short)(UsageSearchContext.IN_CODE | UsageSearchContext.IN_FOREIGN_LANGUAGES | UsageSearchContext.IN_COMMENTS),
-                true);
     }
 
     private static boolean isTimedOut(long deadlineMillis) {
@@ -1076,8 +1113,7 @@ public class MCPSearchUtils {
     private enum Direction { USES, USED, BOTH }
 
     private static boolean isWordSearch(@NotNull String s) {
-        // Treat as a "word" ONLY when it matches lsFusion ID tokenization and what
-        // PsiSearchHelper.processElementsWithWord expects.
+        // Treat as a "word" ONLY when it matches lsFusion ID tokenization.
         // lsFusion ID (see LSF.flex): FIRST_ID_LETTER=[a-zA-Z], NEXT_ID_LETTER=[a-zA-Z_0-9]
         // Everything else is treated as regex.
         if (s.isEmpty()) return false;
@@ -1796,10 +1832,6 @@ public class MCPSearchUtils {
         final Pattern regex;
         private final String lowerWord; // matches runs on every key of the indices searched
         private final @Nullable String canonicalName; // of a name given with its namespace; `word` is its own name then
-
-        public boolean isWordStreamable() {
-            return word != null && word.length() >= 3 && regex == null;
-        }
 
         boolean matches(String hay) {
             if (canonicalName != null)
