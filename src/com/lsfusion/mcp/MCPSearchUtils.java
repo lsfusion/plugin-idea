@@ -520,17 +520,51 @@ public class MCPSearchUtils {
         return typesFullyStreamable;
     }
 
-    // The statement getMCPDeclaration finds around a declaration of another kind if it is of the type, but through the
-    // stub tree while the file is not loaded: most of these declarations are in statements of other types (events, for
-    // example). Only stubbed elements are seen then, and the statements they name (see getNameDeclTypes) are stubbed
-    private static @Nullable LSFMCPDeclaration getStatementOfType(PsiElement decl, LSFMCPDeclaration.ElementType type) {
+    // An event can be given a name: WHEN name = ..., CONSTRAINT name = ..., ON name ..., AGGR name = Cls WHERE ...
+    // The name is in the index of the actions, and it is a name of the statement the event is written in.
+    // submitTypeTasks looks for it only in a property and in a META declaration (see getNameDeclTypes).
+    // This task finds the statements of the other types:
+    // - an event or a constraint: they have no index, and the names of events are the only names they can have;
+    // - a form, an action or another statement with an expression, where the event comes with [AGGR name = Cls WHERE ...]
+    private static void submitBaseEventNameTask(Project project, GlobalSearchScope searchScope, Set<LSFMCPDeclaration.ElementType> types, List<NameFilter> nameFilters, Processor<LSFMCPDeclaration> processor, TaskSubmitter submit) {
+        LSFStringStubIndex<? extends LSFGlobalDeclaration> index = LSFStubElementTypes.BASEEVENTACTION.getGlobalIndex();
+        boolean notIndexed = ContainerUtil.exists(types, et -> et.stubType == null);
+        submit.submit(5, () -> readAction(project, () -> {
+            for (String key : index.getAllKeys(project)) {
+                if (!ContainerUtil.exists(nameFilters, f -> f.matches(key)))
+                    continue;
+                for (LSFGlobalDeclaration<?, ?> it : index.getElements(key, project, searchScope)) {
+                    if (!(it instanceof LSFBaseEventActionDeclaration))
+                        continue; // an action
+                    // told without loading the file: the statement is not asked for, or the task of its type reaches it
+                    LSFMCPDeclaration statement = getStubStatement(it);
+                    LSFMCPDeclaration.ElementType type = statement == null ? null : statement.getMCPType();
+                    if (type == null || type.stubType == null ? !notIndexed : !types.contains(type) || getNameDeclTypes(type).contains(LSFStubElementTypes.BASEEVENTACTION))
+                        continue;
+                    if (!processStatement((PsiElement) it, processor))
+                        return;
+                }
+            }
+        }));
+    }
+
+    // The statement getMCPDeclaration finds around a declaration, but through the stub tree while the file is not
+    // loaded. Only stubbed elements are seen then: a statement of a type with an index is one, of a type without is not
+    private static @Nullable LSFMCPDeclaration getStubStatement(PsiElement decl) {
         LSFMCPDeclaration statement = null;
         for (PsiElement element = decl; element != null && !(element instanceof PsiFile); element = PsiTreeUtil.getStubOrPsiParent(element)) {
             if (element instanceof LSFMetaDeclaration meta) // the statement of everything inside it
-                return type == LSFMCPDeclaration.ElementType.META ? meta : null;
+                return meta;
             if (statement == null && element instanceof LSFMCPDeclaration nearest)
                 statement = nearest;
         }
+        return statement;
+    }
+
+    // That statement if it is of the type: most of the declarations of another kind are in statements of other types
+    // (events, for example), and the statements they name (see getNameDeclTypes) are stubbed
+    private static @Nullable LSFMCPDeclaration getStatementOfType(PsiElement decl, LSFMCPDeclaration.ElementType type) {
+        LSFMCPDeclaration statement = getStubStatement(decl);
         return statement != null && statement.getMCPType() == type ? statement : null;
     }
 
@@ -835,28 +869,29 @@ public class MCPSearchUtils {
             submitTypeTasks(project, searchScope, EnumSet.allOf(LSFMCPDeclaration.ElementType.class), wholeNames, searchProcessor, firstSubmit);
         final TaskSubmitter submit = (priority, r) -> firstSubmit.submit(REST + priority, r);
 
-        // With names, the type iterations reach every statement of their types a name matches (see submitTypeTasks): if
-        // each requested type has one, the other iterations would only bring statements to reject
-        if (!nameFilters.isEmpty() && !elementTypes.isEmpty() && ContainerUtil.and(elementTypes, et -> et.stubType != null)) {
-            submitTypeTasks(project, searchScope, elementTypes, nameFilters, processor, submit);
+        // With names, the type iterations reach every statement of their types a name matches (see submitTypeTasks), and
+        // the base event one the statements of the other types (see submitBaseEventNameTask): the word search and the
+        // other iterations would only bring statements to reject
+        if (!nameFilters.isEmpty()) {
+            Set<LSFMCPDeclaration.ElementType> types = elementTypes.isEmpty() ? EnumSet.allOf(LSFMCPDeclaration.ElementType.class) : elementTypes;
+            submitTypeTasks(project, searchScope, types, nameFilters, processor, submit);
+            submitBaseEventNameTask(project, searchScope, types, nameFilters, processor, submit);
             return;
         }
 
         // Track which blocks are fully streamable while assembling iterations.
-        // Name/code filters are considered fully streamable only if ALL matchers are "word-only" with length >= 3.
-        // Name/code-based iterations (only for word length >= 3)
-        boolean nameFullyStreamable = submitWordTasks(project, searchScope, nameFilters, processor, submit);
+        // Code filters are considered fully streamable only if ALL matchers are "word-only" with length >= 3.
+        // Code-based iterations (only for word length >= 3)
         boolean containsFullyStreamable = submitWordTasks(project, searchScope, containsFilters, processor, submit);
 
-        // Element-type iterations (only for index-backed types): the requested types or, without them, priorityTypes,
-        // matched by name when names are given
+        // Element-type iterations (only for index-backed types): the requested types or, without them, priorityTypes
         boolean typesFullyStreamable = submitTypeTasks(project, searchScope, elementTypes, nameFilters, processor, submit);
 
         // Classes-based iterations
         boolean classesFullyStreamable = submitClassTasks(project, searchScope, targets, processor, submit, isOnlyPropertiesClassesActions(elementTypes));
 
         // Per-file iterations (fallback) — run only if no block is fully streamable
-        if (!nameFullyStreamable && !containsFullyStreamable && !classesFullyStreamable && !typesFullyStreamable) {
+        if (!containsFullyStreamable && !classesFullyStreamable && !typesFullyStreamable) {
             submitFileTasks(project, searchScope, processor, submit);
         }
     }
