@@ -449,14 +449,14 @@ public class MCPSearchUtils {
     // between, and PSI kept from an earlier read action can be invalidated by them. So the targets are stored as smart
     // pointers created in the same read action that resolves them, and restored inside each read action using them.
     private static final class QueryTargets {
-        final List<SmartPsiElementPointer<LSFClassDeclaration>> classes = new ArrayList<>();
-        final Map<SmartPsiElementPointer<LSFMCPDeclaration>, Direction> related = new LinkedHashMap<>();
+        final List<SmartPsiElementPointer<LSFClassDeclaration>> classes;
+        final List<SmartPsiElementPointer<LSFMCPDeclaration>> related;
+        final Direction relatedDirection;
 
-        QueryTargets(Set<LSFClassDeclaration> classes, Map<LSFMCPDeclaration, Direction> related) {
-            for (LSFClassDeclaration cls : classes)
-                this.classes.add(SmartPointerManager.createPointer(cls));
-            for (Map.Entry<LSFMCPDeclaration, Direction> entry : related.entrySet())
-                this.related.put(SmartPointerManager.createPointer(entry.getKey()), entry.getValue());
+        QueryTargets(Set<LSFClassDeclaration> classes, Set<LSFMCPDeclaration> related, Direction relatedDirection) {
+            this.classes = ContainerUtil.map(classes, SmartPointerManager::createPointer);
+            this.related = ContainerUtil.map(related, SmartPointerManager::createPointer);
+            this.relatedDirection = relatedDirection;
         }
 
         // null if there is no classes filter (empty if all its classes are gone)
@@ -604,18 +604,14 @@ public class MCPSearchUtils {
         Map<Direction, Set<LSFMCPDeclaration>> visited = new EnumMap<>(Direction.class);
         for (Direction dir : List.of(Direction.USES, Direction.USED))
             visited.put(dir, Collections.newSetFromMap(new ConcurrentHashMap<>()));
-        List<SmartPsiElementPointer<LSFMCPDeclaration>> usedStarts = new ArrayList<>();
-        for (Map.Entry<SmartPsiElementPointer<LSFMCPDeclaration>, Direction> unit : targets.related.entrySet()) {
-            if (unit.getValue() != Direction.USED)
-                submit.submit(1, () -> streamRelated(project, unit.getKey(), cur -> nextUses(cur, filter.baseScope()), processor, visited.get(Direction.USES))); // read actions per node inside
-            if (unit.getValue() != Direction.USES)
-                usedStarts.add(unit.getKey());
-        }
-        if (usedStarts.isEmpty())
+        if (targets.relatedDirection != Direction.USED)
+            for (SmartPsiElementPointer<LSFMCPDeclaration> start : targets.related)
+                submit.submit(1, () -> streamRelated(project, start, cur -> nextUses(cur, filter.baseScope()), processor, visited.get(Direction.USES))); // read actions per node inside
+        if (targets.relatedDirection == Direction.USES)
             return;
 
         if (filter.searchScope() == filter.baseScope()) { // no `modules` (see Filter)
-            for (SmartPsiElementPointer<LSFMCPDeclaration> start : usedStarts)
+            for (SmartPsiElementPointer<LSFMCPDeclaration> start : targets.related)
                 submit.submit(1, () -> streamRelated(project, start, cur -> nextUsed(cur, filter.baseScope()), processor, visited.get(Direction.USED)));
             return;
         }
@@ -636,7 +632,7 @@ public class MCPSearchUtils {
         submit.submit(1, () -> {
             Deque<LSFMCPDeclaration> found = new ArrayDeque<>();
             readAction(project, () -> {
-                for (SmartPsiElementPointer<LSFMCPDeclaration> start : usedStarts) {
+                for (SmartPsiElementPointer<LSFMCPDeclaration> start : targets.related) {
                     LSFMCPDeclaration decl = start.getElement();
                     if (decl != null)
                         reach.reach(decl, found);
@@ -862,7 +858,8 @@ public class MCPSearchUtils {
             addUnresolved(problems, paramPrefix + "classes", builtInClasses, "a built-in class; only custom classes (declared with `CLASS`) filter here");
 
             List<String> unknownRelated = new ArrayList<>();
-            Map<LSFMCPDeclaration, Direction> related = parseRelated(project, baseScope, csvParam(query, "relatedElements", paramPrefix), csvParam(query, "relatedDirection", paramPrefix), unknownRelated);
+            Set<LSFMCPDeclaration> related = parseRelated(project, baseScope, csvParam(query, "relatedElements", paramPrefix), unknownRelated);
+            Direction relatedDirection = parseDirection(csvParam(query, "relatedDirection", paramPrefix));
             addUnresolved(problems, paramPrefix + "relatedElements", unknownRelated, "no such element in `scope` (`modules` does not narrow this lookup); an item is `type:name` or `<module>(<line>:<col>)`");
 
             return new Filter(searchScope,
@@ -871,7 +868,7 @@ public class MCPSearchUtils {
                     parseNames(csvParam(query, "names", paramPrefix)),
                     ContainerUtil.mapNotNull(parseCsv(csvParam(query, "contains", paramPrefix)), MCPSearchUtils::parseMatcher),
                     parseElementTypes(csvParam(query, "elementTypes", paramPrefix)),
-                    new QueryTargets(classes, related));
+                    new QueryTargets(classes, related, relatedDirection));
         });
     }
 
@@ -1257,30 +1254,28 @@ public class MCPSearchUtils {
         return res;
     }
 
-    private static Map<LSFMCPDeclaration, Direction> parseRelated(Project project,
-                                                                  GlobalSearchScope scope,
-                                                                  @Nullable String relatedElementsCsv,
-                                                                  @Nullable String relatedDirection,
-                                                                  List<String> unresolved) {
-        if (relatedElementsCsv.isEmpty()) return Collections.emptyMap();
+    private static Set<LSFMCPDeclaration> parseRelated(Project project,
+                                                       GlobalSearchScope scope,
+                                                       @Nullable String relatedElementsCsv,
+                                                       List<String> unresolved) {
+        if (relatedElementsCsv.isEmpty()) return Collections.emptySet();
 
-        Direction dir = Direction.BOTH;
-        if ("uses".equals(relatedDirection)) {
-            dir = Direction.USES;
-        } else if ("used".equals(relatedDirection)) {
-            dir = Direction.USED;
-        }
-
-        Map<LSFMCPDeclaration, Direction> units = new HashMap<>();
+        Set<LSFMCPDeclaration> units = new HashSet<>();
         for (String token : splitOutsideBrackets(relatedElementsCsv)) {
             Collection<LSFMCPDeclaration> stmts = getStatementsFromJson(project, scope, token);
             if (stmts.isEmpty())
                 unresolved.add(token);
-            for (LSFMCPDeclaration stmt : stmts) {
-                units.put(stmt, dir);
-            }
+            units.addAll(stmts);
         }
         return units;
+    }
+
+    private static Direction parseDirection(String relatedDirection) {
+        return switch (relatedDirection) {
+            case "uses" -> Direction.USES;
+            case "used" -> Direction.USED;
+            default -> Direction.BOTH;
+        };
     }
 
     private static Set<LSFMCPDeclaration> getStatementsFromName(Project project, GlobalSearchScope scope, LSFMCPDeclaration.ElementType type, String canonicalName) {
