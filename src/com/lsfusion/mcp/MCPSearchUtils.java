@@ -366,8 +366,8 @@ public class MCPSearchUtils {
             if (state.isSelected(st) || seen.contains(st))
                 return true; // already in the result / already processed
 
-            if (matchesAllFilters(st, filter)) {
-                int p = (ContainerUtil.exists(filters, f -> f.isNamed(st) && matchesAllFilters(st, f)) ? 0 : REST) + getPriority(st.getMCPType());
+            if (matchesFilters(st, filter) && matchesClasses(st, filter)) {
+                int p = (ContainerUtil.exists(filters, f -> f.isNamed(st) && matchesFilters(st, f) && matchesClasses(st, f)) ? 0 : REST) + getPriority(st.getMCPType());
                 int room = state.room(p);
                 if (room > 0) // else nothing of this priority fits into maxSymbols any more
                     state.add(new SelectedStatement(st, filter.baseScope(), room, p));
@@ -1633,9 +1633,9 @@ public class MCPSearchUtils {
 
     // region Matching
 
-    private static boolean matchesAllFilters(LSFMCPDeclaration stmt, Filter filter) {
+    // All the filters but the classes (see matchesClasses)
+    private static boolean matchesFilters(LSFMCPDeclaration stmt, Filter filter) {
         GlobalSearchScope scope = filter.searchScope();
-        Set<LSFClassDeclaration> classDecls = filter.targets().getClasses(); // null - no filter
         LSFMCPDeclaration.ElementType t;
         // The index, word and file iterations see only the scope, but the related traversal and a class's parents
         // follow references wherever they lead. Related elements need no check: only their traversal runs with them
@@ -1643,40 +1643,34 @@ public class MCPSearchUtils {
         return PsiSearchScopeUtil.isInScope(scope, stmt) &&
                 (filter.elementTypes().isEmpty() || ((t = stmt.getMCPType()) != null && filter.elementTypes().contains(t))) &&
                 (filter.nameFilters().isEmpty() || matchesNames(stmt, filter.nameFilters())) &&
-                (filter.containsFilters().isEmpty() || matchesCode(stmt, filter.containsFilters(), scope)) &&
-                (classDecls == null || matchesClassesFilter(stmt, classDecls, scope));
+                (filter.containsFilters().isEmpty() || matchesCode(stmt, filter.containsFilters(), scope));
     }
 
-    private static boolean matchesClassesFilter(LSFMCPDeclaration stmt, Set<LSFClassDeclaration> classDecls, GlobalSearchScope scope) {
+    private static boolean matchesClasses(LSFMCPDeclaration stmt, Filter filter) {
+        Set<LSFClassDeclaration> classDecls = filter.targets().getClasses();
+        if (classDecls == null) return true; // no filter
         if (classDecls.isEmpty()) return false; // all filter classes are gone (see QueryTargets)
         // Resolve candidate declarations (can be several)
 
         boolean hasClasses = false;
-        List<LSFClassSet> paramClasses = new ArrayList<>();
+        Set<LSFClassDeclaration> classes = new HashSet<>();
         for (LSFGlobalDeclaration<?, ?> d : LSFMCPDeclaration.getNameDeclarations(stmt)) {
             if (d instanceof LSFClassDeclaration) {
-                paramClasses.add(new CustomClassSet(((LSFClassDeclaration) d)));
+                classes.add((LSFClassDeclaration) d);
                 hasClasses = true;
             } else if (d instanceof LSFActionOrGlobalPropDeclaration) {
                 List<LSFClassSet> resolve = ((LSFActionOrGlobalPropDeclaration<?, ?>) d).resolveParamClasses();
                 if(resolve != null)
-                    paramClasses.addAll(resolve);
+                    for (LSFClassSet paramClass : resolve)
+                        if (paramClass instanceof CustomClassSet)
+                            classes.addAll(((CustomClassSet) paramClass).getClasses());
                 hasClasses = true;
             }
         }
-        if(hasClasses) {
-            for (LSFClassDeclaration target : classDecls) {
-                LSFClassSet upSet = target.getUpSet();
-                for (LSFClassSet paramClass : paramClasses) {
-                    if (paramClass != null && paramClass.containsAll(upSet, true)) {
-                        return true;
-                    }
-                }
-            }
-            return false;
-        }
+        if(hasClasses)
+            return ContainerUtil.exists(classDecls, new CustomClassSet(classes)::containsAll);
 
-        for(LSFMCPDeclaration useStmt : nextUses(stmt, scope)) {
+        for(LSFMCPDeclaration useStmt : nextUses(stmt, filter.searchScope())) {
             for(LSFGlobalDeclaration<?, ?> use : LSFMCPDeclaration.getNameDeclarations(useStmt))
                 if (use instanceof LSFClassDeclaration && classDecls.contains(use))
                     return true;
