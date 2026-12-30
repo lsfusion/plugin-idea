@@ -655,7 +655,7 @@ public abstract class McpBaseService extends RestService {
                                 .put("description", "Found elements (each item represents one declaration plus its extensions in `extends`)."))
                         .put("meta", new JSONObject()
                                 .put("type", "string")
-                                .put("description", "Optional single-line meta reason (e.g. `too long - timeout hit`, `too large - max symbols hit`, `too small - non matching elements added`)."))
+                                .put("description", "Optional single-line meta reason (e.g. `too long - timeout hit`, `too large - max symbols hit`, `too small - non matching elements added`). With `relatedElements`, `too long - timeout hit` goes on to tell how far the search got: that all directly related elements are found, or the locations of the given elements whose directly related ones are not all found."))
                         .put("errors", new JSONObject()
                                 .put("type", "array")
                                 .put("items", new JSONObject().put("type", "string"))

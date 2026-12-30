@@ -59,6 +59,7 @@
             <li>Support the <code>PIVOT ORDER</code> option of a property in <code>PROPERTIES</code> of a form, as in <code>monthName COLUMN PIVOT ORDER (monthNumber(s))</code></li>
             <li>Faster search by <code>contains</code> in the <code>lsfusion_find_elements</code> MCP tool. A word in <code>contains</code> is found as a part of the code whatever the case in any element: in elements other than modules, classes, properties, actions and forms it was found only as a whole word in the same case</li>
             <li>The annotations <code>@@nopolicy</code>, <code>@@ui</code>, <code>@@noui</code>, <code>@@inputlist</code> and <code>@@noinputlist</code> are no longer marked as errors</li>
+            <li>The <code>lsfusion_find_elements</code> MCP tool tells how far a search by <code>relatedElements</code> got when the timeout cuts it: either that all directly related elements are found, or for which of the given elements they are not. What the search finds gets into the answer at once, so a cut answer no longer misses the directly related elements already found</li>
         </ul>
     ]]>
     </change-notes>

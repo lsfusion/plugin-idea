@@ -73,7 +73,7 @@ data class FindElementItem(
 data class FindElementsResult(
     @property:McpDescription(description = "Found elements (each item represents one declaration plus its extensions in `extends`).")
     val items: List<FindElementItem>,
-    @property:McpDescription(description = "Optional single-line meta reason (e.g. `too long - timeout hit`, `too large - max symbols hit`, `too small - non matching elements added`).")
+    @property:McpDescription(description = "Optional single-line meta reason (e.g. `too long - timeout hit`, `too large - max symbols hit`, `too small - non matching elements added`). With `relatedElements`, `too long - timeout hit` goes on to tell how far the search got: that all directly related elements are found, or the locations of the given elements whose directly related ones are not all found.")
     val meta: String? = null,
     @property:McpDescription(description = "List of errors encountered during search (e.g. timeouts, internal errors).")
     val errors: List<String>? = null,

@@ -208,6 +208,8 @@ public class MCPSearchUtils {
         List<Filter> filters = searchElements(project, query, state, searchDeadlineMillis, callCancelled, timeoutHit, errors);
         checkCallCancelled(callCancelled);
 
+        // Taken before the statements are: what a traversal has passed by the time it tells so is among them then
+        String relatedCut = state.related.getCut();
         List<SelectedStatement> bestStatements = sortAndTruncate(state);
         int maxExtends = getMaxExtends(bestStatements, maxSymbols);
         JSONArray best = new JSONArray(ContainerUtil.map(bestStatements, st -> st.cutExtends(st.json, maxExtends)));
@@ -249,7 +251,7 @@ public class MCPSearchUtils {
 
         // A cut answer looks the same as one for a query that matches only what is in it, an answer left empty by the
         // cut as one for a query nothing matches: the meta tells them apart
-        String meta = getMetaReason(timeoutHit.get(), cut || best.toString().length() >= maxSymbols, nonMatchingStatementsAdded.get());
+        String meta = getMetaReason(timeoutHit.get(), cut || best.toString().length() >= maxSymbols, nonMatchingStatementsAdded.get(), relatedCut);
         return assembleResult(best, meta, errors);
     }
 
@@ -334,11 +336,12 @@ public class MCPSearchUtils {
         return fits;
     }
 
-    private static String getMetaReason(boolean timeoutHit, boolean maxSymbolsHit, boolean nonMatchingAdded) {
+    private static String getMetaReason(boolean timeoutHit, boolean maxSymbolsHit, boolean nonMatchingAdded, @Nullable String relatedCut) {
         // Single-line meta reason (exactly one string).
         // Priority: timeout > maxSymbols > nonMatching elements added.
         if (timeoutHit) {
-            return "too long - timeout hit";
+            // A usage search tells how far it got; what it found is not all in the answer if maxSymbols is hit as well
+            return "too long - timeout hit" + (relatedCut == null ? "" : ": " + relatedCut + (maxSymbolsHit ? "; max symbols hit too" : ""));
         } else if (maxSymbolsHit) {
             return "too large - max symbols hit";
         } else if (nonMatchingAdded) {
@@ -608,15 +611,18 @@ public class MCPSearchUtils {
     // the `used` ones only, so `both` runs the two traversals. What a traversal reaches is the result, no statement
     // is checked against the elements afterwards: that check runs the traversal backwards, and along `used` - a search
     // for references per statement - it costs far more than the forward run.
-    private static void submitRelatedTasks(Project project, Filter filter, PairProcessor<LSFMCPDeclaration, Integer> processor, TaskSubmitter submit) {
+    private static void submitRelatedTasks(Project project, Filter filter, PairProcessor<LSFMCPDeclaration, Integer> processor, TaskSubmitter submit, RelatedProgress progress) {
         QueryTargets targets = filter.targets();
-        if (targets.relatedDirection != Direction.USED)
-            submit.submit(1, () -> streamRelated(project, targets.related, cur -> nextUses(cur, filter.baseScope()), processor)); // read actions per node inside
+        if (targets.relatedDirection != Direction.USED) {
+            Traversal uses = progress.start(targets.related);
+            submit.submit(1, () -> streamRelated(project, uses, cur -> nextUses(cur, filter.baseScope()), processor)); // read actions per node inside
+        }
         if (targets.relatedDirection == Direction.USES)
             return;
 
+        Traversal used = progress.start(targets.related);
         if (filter.searchScope() == filter.baseScope()) { // no `modules` (see Filter)
-            submit.submit(1, () -> streamRelated(project, targets.related, cur -> nextUsed(cur, filter.baseScope()), processor));
+            submit.submit(1, () -> streamRelated(project, used, cur -> nextUsed(cur, filter.baseScope()), processor));
             return;
         }
 
@@ -648,6 +654,9 @@ public class MCPSearchUtils {
         });
         List<SmartPsiElementPointer<LSFFile>> filePointers = ApplicationManager.getApplication().runReadAction((Computable<List<SmartPsiElementPointer<LSFFile>>>) () ->
                 ContainerUtil.map(LSFFileUtils.getLsfFiles(filter.searchScope()), file -> SmartPointerManager.createPointer(file)));
+        // Until the run ends, any usage of any related element can be missing
+        AtomicInteger filesLeft = new AtomicInteger(filePointers.size());
+        progress.files.addAndGet(filePointers.size());
         for (SmartPsiElementPointer<LSFFile> filePointer : filePointers) {
             submit.submit(1, () -> {
                 List<SmartPsiElementPointer<LSFMCPDeclaration>> statements = readAction(project, () -> {
@@ -658,6 +667,11 @@ public class MCPSearchUtils {
                 for (SmartPsiElementPointer<LSFMCPDeclaration> statement : statements)
                     if (!collectUses(project, statement, filter.baseScope(), collected, reach, usedProcessor))
                         return;
+                progress.filesDone.incrementAndGet();
+                if (filesLeft.decrementAndGet() == 0) {
+                    used.direct.set(used.starts.size());
+                    used.finished = true;
+                }
             });
         }
     }
@@ -912,7 +926,7 @@ public class MCPSearchUtils {
         // The related traversal reaches every related statement, and the processor has no check of its own for them
         // (see submitRelatedTasks): another iteration would only bring statements to reject
         if (!targets.related.isEmpty()) {
-            submitRelatedTasks(project, filter, stepProcessor, firstSubmit);
+            submitRelatedTasks(project, filter, stepProcessor, firstSubmit, state.related);
             return;
         }
 
@@ -1787,25 +1801,66 @@ public class MCPSearchUtils {
         static final RelatedStep SKIP = new RelatedStep(null, Collections.emptyList());
     }
 
+    // A traversal from the related elements (see submitRelatedTasks)
+    private static final class Traversal {
+        private final List<SmartPsiElementPointer<LSFMCPDeclaration>> starts;
+        // how many of the starts, from the first one, have all that one step from them finds passed to the result
+        final AtomicInteger direct = new AtomicInteger();
+        volatile boolean finished;
+
+        private Traversal(List<SmartPsiElementPointer<LSFMCPDeclaration>> starts) {
+            this.starts = starts;
+        }
+    }
+
+    // The traversals of the query: what the meta tells of them when the deadline cuts the answer
+    private static final class RelatedProgress {
+        private static final int MAX_NAMED = 5;
+
+        private final List<Traversal> traversals = new ArrayList<>();
+        // with `modules`, the files whose statements the usages are searched from
+        final AtomicInteger files = new AtomicInteger(), filesDone = new AtomicInteger();
+
+        Traversal start(List<SmartPsiElementPointer<LSFMCPDeclaration>> starts) {
+            Traversal traversal = new Traversal(starts);
+            traversals.add(traversal);
+            return traversal;
+        }
+
+        // null if the traversals have all finished
+        @Nullable String getCut() {
+            if (ContainerUtil.and(traversals, traversal -> traversal.finished))
+                return null;
+            List<SmartPsiElementPointer<LSFMCPDeclaration>> cut = traversals.stream().flatMap(traversal -> traversal.starts.stream().skip(traversal.direct.get())).distinct().toList();
+            String text = "all directly related elements are found, indirectly related ones are not";
+            if (!cut.isEmpty()) {
+                // named by the locations: the answer gives them for its elements, and `relatedElements` takes them
+                String named = ApplicationManager.getApplication().runReadAction((Computable<String>) () ->
+                        String.join(", ", ContainerUtil.mapNotNull(cut.subList(0, Math.min(MAX_NAMED, cut.size())), element -> getLocationByStatement(element.getElement()))));
+                text = "not all elements directly related to " + named + (cut.size() > MAX_NAMED ? " and " + (cut.size() - MAX_NAMED) + " more" : "") + " are found";
+            }
+            return text + (files.get() > 0 ? ", " + filesDone.get() + " of " + files.get() + " files of `modules` searched" : "");
+        }
+    }
+
     // Streaming traversal along one direction, `next` being its step: the nearest statements first
     private static void streamRelated(Project project,
-                                      List<SmartPsiElementPointer<LSFMCPDeclaration>> starts,
+                                      Traversal traversal,
                                       Function<LSFMCPDeclaration, Collection<LSFMCPDeclaration>> next,
                                       PairProcessor<LSFMCPDeclaration, Integer> out) {
         Set<LSFMCPDeclaration> visitedRelated = new HashSet<>();
         // A separate read action per node (the traversal can be long, see readAction), the queue is kept outside
         // as smart pointers (see QueryTargets), so a restart after a write action repeats only the current node
-        Deque<SmartPsiElementPointer<LSFMCPDeclaration>> dq = new ArrayDeque<>(starts);
+        Deque<SmartPsiElementPointer<LSFMCPDeclaration>> dq = new ArrayDeque<>(traversal.starts);
+        if (!processRelated(project, dq, 0, out))
+            return;
         for (int steps = 0; !dq.isEmpty(); steps++) {
-            int nodeSteps = steps;
             for (int left = dq.size(); left > 0; left--) { // those as many steps from the starts
                 SmartPsiElementPointer<LSFMCPDeclaration> curPointer = dq.removeFirst();
                 RelatedStep step = readAction(project, () -> {
                     LSFMCPDeclaration cur = curPointer.getElement();
                     if (cur == null || visitedRelated.contains(cur)) // element is gone / already reached
                         return RelatedStep.SKIP;
-                    // emit enclosing statement
-                    if (!out.process(cur, nodeSteps)) return null;
                     List<SmartPsiElementPointer<LSFMCPDeclaration>> nextPointers = new ArrayList<>();
                     for (LSFMCPDeclaration neighbor : next.apply(cur)) {
                         if (!visitedRelated.contains(neighbor))
@@ -1813,12 +1868,31 @@ public class MCPSearchUtils {
                     }
                     return new RelatedStep(cur, nextPointers);
                 });
-                if (step == null) return;
+                // What the step finds is passed at once, not when the step of each one comes: along `used` a step is a
+                // search for references, so the statements already found would wait for the searches of those before
+                // them, and an answer cut by the deadline would miss them
+                if (!step.next().isEmpty() && !processRelated(project, step.next(), steps + 1, out))
+                    return;
                 // marked only when fully processed, so a cancelled node is not lost
                 if (step.decl() != null && visitedRelated.add(step.decl()))
                     dq.addAll(step.next());
+                if (steps == 0)
+                    traversal.direct.incrementAndGet();
             }
         }
+        traversal.finished = true;
+    }
+
+    // In a read action of its own: restarted by a write action, it repeats no search
+    private static boolean processRelated(Project project, Collection<SmartPsiElementPointer<LSFMCPDeclaration>> pointers, int steps, PairProcessor<LSFMCPDeclaration, Integer> out) {
+        return readAction(project, () -> {
+            for (SmartPsiElementPointer<LSFMCPDeclaration> pointer : pointers) {
+                LSFMCPDeclaration statement = pointer.getElement();
+                if (statement != null && !out.process(statement, steps))
+                    return false;
+            }
+            return true;
+        });
     }
 
     private static boolean matchesNames(LSFMCPDeclaration stmt, List<NameFilter> nameFilters) {
@@ -1923,6 +1997,7 @@ public class MCPSearchUtils {
 
     private static class SearchState {
         final AtomicBoolean stopRequested;
+        final RelatedProgress related = new RelatedProgress();
         final AtomicInteger stopPriorityThreshold = new AtomicInteger(PRIORITIES);
 
         final AtomicInteger[] symbolsByPriority = new AtomicInteger[PRIORITIES + 1];
