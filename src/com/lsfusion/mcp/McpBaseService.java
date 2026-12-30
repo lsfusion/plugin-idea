@@ -544,7 +544,7 @@ public abstract class McpBaseService extends RestService {
                         .put("contains", new JSONObject()
                                 .put("type", "string")
                                 .put("description",
-                                        "Element code filter as CSV or a list of strings. Word if valid ID, else Java regex."))
+                                        "Element code filter as CSV or a list of strings. A word (`posted`) is a part of the code of the element or of a statement extending it, in any case; anything else is a Java regex found in that code."))
                         .put("elementTypes", new JSONObject()
                                 .put("type", "string")
                                 .put("description", "Element type filter as CSV or a list of strings. Allowed values: `module`, `metacode`, `class`, `property`, `action`, `form`, `navigatorElement`, `window`, `group`, `table`, `event`, `calculatedEvent`, `constraint`, `index`."))

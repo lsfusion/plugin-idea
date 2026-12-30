@@ -380,7 +380,7 @@ class McpToolset : com.intellij.mcpserver.McpToolset {
         )
         names: JsonValueArg? = null,
         @McpDescription(
-            description = "Element code filter as CSV or a list of strings. Word if valid ID, else Java regex."
+            description = "Element code filter as CSV or a list of strings. A word (`posted`) is a part of the code of the element or of a statement extending it, in any case; anything else is a Java regex found in that code."
         )
         contains: JsonValueArg? = null,
         @McpDescription(
