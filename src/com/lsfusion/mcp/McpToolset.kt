@@ -65,7 +65,7 @@ data class FindElementItem(
     /** Code fragments of the element's extensions (without `type`/`name`). */
     @property:McpDescription(description = "Extensions of the element, each with its own `location`, `code` and `metacodeStack`: the implementations of an `ABSTRACT` property or action (`+=`, `ACTION+`), `EXTEND` statements and form `DESIGN`s. Looked up in all of `scope`, also outside `modules`. Only the first ones, the same limit for each element, or none if the answer does not fit into `maxSymbols` with all of them: `extendsTotal` is then their number.")
     val extends: List<FindElementCodePart>? = null,
-    @property:McpDescription(description = "How many extensions the element has, when `extends` does not hold them all for lack of room: raise `maxSymbols` or narrow the search to get them.")
+    @property:McpDescription(description = "How many extensions the element has, when `extends` does not hold them all for lack of room: raise `maxSymbols` or narrow the search to get them. `neighbors` never have `extends`: search for the element itself to get them.")
     val extendsTotal: Int? = null,
 )
 
@@ -73,7 +73,9 @@ data class FindElementItem(
 data class FindElementsResult(
     @property:McpDescription(description = "Found elements (each item represents one declaration plus its extensions in `extends`).")
     val items: List<FindElementItem>,
-    @property:McpDescription(description = "Optional single-line meta reason (e.g. `too long - timeout hit`, `too large - max symbols hit`, `too small - non matching elements added`). With `relatedElements`, `too long - timeout hit` goes on to tell how far the search got: that all directly related elements are found, or the locations of the given elements whose directly related ones are not all found.")
+    @property:McpDescription(description = "Elements that surround the found ones in the code of their modules, the nearest first, when an uncut answer is shorter than `minSymbols`: whether or not they match the filters, each with its code shortened and, of its extensions, only their number in `extendsTotal`.")
+    val neighbors: List<FindElementItem>? = null,
+    @property:McpDescription(description = "Optional single-line meta reason (e.g. `too long - timeout hit`, `too large - max symbols hit`). With `relatedElements`, `too long - timeout hit` goes on to tell how far the search got: that all directly related elements are found, or the locations of the given elements whose directly related ones are not all found.")
     val meta: String? = null,
     @property:McpDescription(description = "List of errors encountered during search (e.g. timeouts, internal errors).")
     val errors: List<String>? = null,
@@ -401,7 +403,7 @@ class McpToolset : com.intellij.mcpserver.McpToolset {
             description = "Additional filter objects of the same structure as the root, as a JSON array or its JSON text (e.g. `[{\"names\":\"Foo\", \"modules\" : \"MyModule\"},{\"names\":\"Bar\"}]`). Results are merged (OR)."
         )
         moreFilters: JsonValueArg? = null,
-        @McpDescription(description = "Best-effort minimum output size in JSON chars; if the found elements are smaller, the server may append neighboring elements that do not match the filters (meta `too small - non matching elements added`), but not when nothing matches (>= 0). Default: ${MCPSearchUtils.DEFAULT_MIN_SYMBOLS}.")
+        @McpDescription(description = "An uncut answer shorter than this many JSON chars has `neighbors` too, up to this length: the elements that surround the found ones in the code of their modules, the nearest first, each shortened, with `extendsTotal` for its extensions. They do not have to match the filters. 0 for none. Default: ${MCPSearchUtils.DEFAULT_MIN_SYMBOLS}.")
         minSymbols: Int = MCPSearchUtils.DEFAULT_MIN_SYMBOLS,
         @McpDescription(description = "Hard cap for total output size in JSON chars (>= 1). Default: ${MCPSearchUtils.DEFAULT_MAX_SYMBOLS}.")
         maxSymbols: Int = MCPSearchUtils.DEFAULT_MAX_SYMBOLS,

@@ -60,6 +60,7 @@
             <li>Faster search by <code>contains</code> in the <code>lsfusion_find_elements</code> MCP tool. A word in <code>contains</code> is found as a part of the code whatever the case in any element: in elements other than modules, classes, properties, actions and forms it was found only as a whole word in the same case</li>
             <li>The annotations <code>@@nopolicy</code>, <code>@@ui</code>, <code>@@noui</code>, <code>@@inputlist</code> and <code>@@noinputlist</code> are no longer marked as errors</li>
             <li>The <code>lsfusion_find_elements</code> MCP tool tells how far a search by <code>relatedElements</code> got when the timeout cuts it: either that all directly related elements are found, or for which of the given elements they are not. What the search finds gets into the answer at once, so a cut answer no longer misses the directly related elements already found</li>
+            <li>The <code>lsfusion_find_elements</code> MCP tool gives the elements it adds to an answer shorter than <code>minSymbols</code> apart from the found ones, in <code>neighbors</code>. They are only those that surround the found ones in the same modules, the nearest first, each shortened, and the answer with them is no longer than <code>minSymbols</code></li>
         </ul>
     ]]>
     </change-notes>

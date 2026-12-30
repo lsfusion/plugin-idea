@@ -12,6 +12,7 @@ import com.intellij.openapi.progress.EmptyProgressIndicator;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.ProgressManager;
+import com.intellij.openapi.project.IndexNotReadyException;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Computable;
 import com.intellij.openapi.util.Condition;
@@ -192,7 +193,7 @@ public class MCPSearchUtils {
         int sec = query.optInt("timeoutSeconds", DEFAULT_TIMEOUT_SECS);
         final long timeoutMillis = (long) Math.min(MAX_TIMEOUT_SECS, Math.max(1, sec)) * 1000L;
 
-        // Allocate 90% of timeout for the search stage and 10% for post-processing (expand / minSymbols fill).
+        // Allocate 90% of timeout for the search stage and 10% for post-processing (expand / neighbors).
         // Do NOT sprinkle timeout checks through the search loops: keep the search logic as-is and only bound it
         // by executor termination time.
         // Both deadlines count from the start of the call, parsing the query included
@@ -218,9 +219,10 @@ public class MCPSearchUtils {
         int bestTotal = best.toString().length();
 
         // 1) First, try to expand shortCode for the selected set under maxSymbols.
+        AtomicBoolean codeCut = new AtomicBoolean(false);
         if (bestTotal < maxSymbols) {
             try {
-                JSONArray expanded = tryExpandShortCodeUntilBudget(bestStatements, maxExtends, maxSymbols, stopPostProcessing);
+                JSONArray expanded = tryExpandShortCodeUntilBudget(bestStatements, maxExtends, maxSymbols, stopPostProcessing, codeCut);
                 if (expanded != null) {
                     best = expanded;
                     bestTotal = expanded.toString().length();
@@ -230,29 +232,24 @@ public class MCPSearchUtils {
             }
         }
 
-        final AtomicBoolean nonMatchingStatementsAdded = new AtomicBoolean(false);
-        // 2) If still below minSymbols, append neighboring declarations (in-file PSI order) with full code.
-        // Not when the answer is empty: there are no neighbors then, only unrelated declarations of the scope, and the
-        // caller would take them for an answer instead of learning that nothing matches.
-        // Not when the answer is cut either: it is small because what matched did not fit, not because little matched,
-        // and the meta, a single reason, has to say that rather than that elements were added.
-        if (!timeoutHit.get() && !bestStatements.isEmpty() && !cut && minSymbols > 0 && bestTotal < minSymbols && bestTotal < maxSymbols) {
+        // 2) If still below minSymbols, tell what stands around the found in the code too, apart from it. Not when the answer
+        // is cut, the code of the found included: it is small because what matched did not fit, not because little matched.
+        JSONArray neighbors = new JSONArray();
+        int room = Math.min(minSymbols, maxSymbols) - assembleResult(best, null, errors).put("neighbors", neighbors).toString().length();
+        if (!timeoutHit.get() && !cut && !codeCut.get() && room > 0) {
             try {
-                // Neighbor fill ignores the original filter predicate by design; report this to the caller.
-                fillNeighborsUntilMinSymbols(bestStatements, best, bestTotal,
-                        GlobalSearchScope.union(ContainerUtil.map(filters, Filter::searchScope)),
-                        GlobalSearchScope.union(ContainerUtil.map(filters, Filter::baseScope)),
-                        minSymbols, maxSymbols, stopPostProcessing, nonMatchingStatementsAdded);
+                neighbors = getNeighbors(bestStatements, GlobalSearchScope.union(ContainerUtil.map(filters, Filter::baseScope)), room, stopPostProcessing);
             } catch (Throwable t) {
-                handleError(t, "Error filling neighbors", errors);
+                handleError(t, "Error adding neighbors", errors);
             }
         }
         checkCallCancelled(callCancelled);
 
         // A cut answer looks the same as one for a query that matches only what is in it, an answer left empty by the
         // cut as one for a query nothing matches: the meta tells them apart
-        String meta = getMetaReason(timeoutHit.get(), cut || best.toString().length() >= maxSymbols, nonMatchingStatementsAdded.get(), relatedCut);
-        return assembleResult(best, meta, errors);
+        String meta = getMetaReason(timeoutHit.get(), cut || bestTotal >= maxSymbols, relatedCut);
+        JSONObject result = assembleResult(best, meta, errors);
+        return neighbors.isEmpty() ? result : result.put("neighbors", neighbors);
     }
 
     // A query that cannot be applied as given: the caller's mistake, not an internal error
@@ -336,16 +333,14 @@ public class MCPSearchUtils {
         return fits;
     }
 
-    private static String getMetaReason(boolean timeoutHit, boolean maxSymbolsHit, boolean nonMatchingAdded, @Nullable String relatedCut) {
+    private static String getMetaReason(boolean timeoutHit, boolean maxSymbolsHit, @Nullable String relatedCut) {
         // Single-line meta reason (exactly one string).
-        // Priority: timeout > maxSymbols > nonMatching elements added.
+        // Priority: timeout > maxSymbols.
         if (timeoutHit) {
             // A usage search tells how far it got; what it found is not all in the answer if maxSymbols is hit as well
             return "too long - timeout hit" + (relatedCut == null ? "" : ": " + relatedCut + (maxSymbolsHit ? "; max symbols hit too" : ""));
         } else if (maxSymbolsHit) {
             return "too large - max symbols hit";
-        } else if (nonMatchingAdded) {
-            return "too small - non matching elements added";
         }
         return null;
     }
@@ -991,105 +986,51 @@ public class MCPSearchUtils {
         return ReadAction.nonBlocking(c).expireWhen(stop).executeSynchronously();
     }
 
-    private static void fillNeighborsUntilMinSymbols(@NotNull List<SelectedStatement> selected,
-                                                     @NotNull JSONArray selectedJson,
-                                                     int selectedLen,
-                                                     @NotNull GlobalSearchScope searchScope,
-                                                     @NotNull GlobalSearchScope extendsScope,
-                                                     int minSymbols,
-                                                     int maxSymbols,
-                                                     @NotNull BooleanSupplier stop,
-                                                     @NotNull AtomicBoolean nonMatchingStatementsAdded) {
-        // Best-effort: keep already selected JSON (typically expanded shortCode) and append neighboring declarations
-        // in the same file (in-file PSI order) until reaching minSymbols (maxSymbols is a hard cap).
-        // Neighbor code is generated with a large factor to effectively include full text.
-        // A write action between two read actions can change the files, so a declaration listed in one read action is
-        // checked for validity in the read action that uses it.
-        record IndexRef(LSFFile file, int idx) {}
-
-        Set<LSFMCPDeclaration> added = new HashSet<>();
-        for (SelectedStatement st : selected)
-            added.add(st.decl);
-
+    // The other declarations of the files the selected ones are in, the nearest to one of them first, each with its short
+    // code and the number of its extends, up to the first one the room does not hold: as in the server's tool of the same
+    // name. A write action between two read actions can change the files, so a declaration listed in one read action is
+    // checked for validity in the read action that uses it.
+    private static JSONArray getNeighbors(List<SelectedStatement> selected, GlobalSearchScope extendsScope, int room, BooleanSupplier stop) {
+        JSONArray neighbors = new JSONArray();
         try {
-            // Per-file ordered declarations, and the neighbors of the selected ones to start from: idx-1/idx+1 for each
-            // included declaration, then iteratively the neighbors of the added ones too.
-            Map<LSFFile, List<LSFMCPDeclaration>> fileDecls = new HashMap<>();
-            ArrayDeque<IndexRef> queue = new ArrayDeque<>();
-            postReadAction(stop, () -> {
-                fileDecls.clear(); // a restarted read action starts over
-                queue.clear();
-                for (SelectedStatement st : selected) {
-                    if (!st.isValid()) continue;
-                    LSFFile file = (LSFFile) st.decl.getContainingFile();
-                    int idx = fileDecls.computeIfAbsent(file, LSFMCPDeclaration::getMCPDeclarationsInFileOrder).indexOf(st.decl);
-                    if (idx < 0) continue;
-
-                    queue.addLast(new IndexRef(file, idx - 1));
-                    queue.addLast(new IndexRef(file, idx + 1));
+            List<LSFMCPDeclaration> found = ContainerUtil.map(selected, st -> st.decl);
+            // by the names of the modules, as the server's tool has them: the search finds the statements in any order
+            List<PsiFile> files = postReadAction(stop, () -> found.stream().filter(PsiElement::isValid).map(PsiElement::getContainingFile).distinct().sorted(Comparator.comparing(PsiFile::getName)).toList());
+            Map<LSFMCPDeclaration, Integer> distances = new LinkedHashMap<>();
+            for (PsiFile file : files) {
+                List<LSFMCPDeclaration> code = postReadAction(stop, () -> file.isValid() ? LSFMCPDeclaration.getMCPDeclarationsInFileOrder((LSFFile) file) : List.of());
+                for (LSFMCPDeclaration decl : found) {
+                    int place = code.indexOf(decl);
+                    for (int i = 0; place >= 0 && i < code.size(); i++)
+                        distances.merge(code.get(i), Math.abs(i - place), Math::min);
                 }
-                return null;
-            });
-
-            int totalLen = selectedLen;
-            while (!queue.isEmpty()) {
-                if (stop.getAsBoolean()) return;
-                IndexRef ref = queue.removeFirst();
-                List<LSFMCPDeclaration> decls = fileDecls.get(ref.file);
-                if (ref.idx < 0 || ref.idx >= decls.size()) continue;
-
-                LSFMCPDeclaration cand = decls.get(ref.idx);
-
-                if (!added.add(cand)) {
-                    continue;
-                }
-
-                int room = maxSymbols - totalLen;
-                JSONObject json = postReadAction(stop, () -> cand.isValid() ? getNeighborJson(cand, extendsScope, room) : null);
+            }
+            found.forEach(distances::remove);
+            int symbols = 0;
+            for (LSFMCPDeclaration decl : distances.keySet().stream().sorted(Comparator.comparing(distances::get)).toList()) { // not ContainerUtil.sorted: it mixes the equal ones of a short list
+                JSONObject json = postReadAction(stop, () -> {
+                    if (!decl.isValid()) return null;
+                    SelectedStatement st = new SelectedStatement(decl, extendsScope, 0, 0);
+                    return st.cutExtends(st.json, 0);
+                });
                 if (json == null)
                     continue;
-                totalLen += json.toString().length();
-                if (totalLen > maxSymbols)
-                    return;
-                selectedJson.put(json);
-                nonMatchingStatementsAdded.set(true);
-                if (totalLen > minSymbols)
-                    return;
-
-                queue.addLast(new IndexRef(ref.file, ref.idx - 1));
-                queue.addLast(new IndexRef(ref.file, ref.idx + 1));
+                symbols += json.toString().length() + (neighbors.isEmpty() ? 0 : 1);
+                if (symbols > room)
+                    break;
+                neighbors.put(json);
             }
-
-            List<LSFFile> files = postReadAction(stop, () -> LSFFileUtils.getLsfFiles(searchScope));
-            for (LSFFile file : files) {
-                if (fileDecls.containsKey(file)) {
-                    continue;
-                }
-
-                List<LSFMCPDeclaration> decls = postReadAction(stop, () -> file.isValid() ? LSFMCPDeclaration.getMCPDeclarationsInFileOrder(file) : List.<LSFMCPDeclaration>of());
-                for (LSFMCPDeclaration cand : decls) {
-                    int room = maxSymbols - totalLen;
-                    JSONObject json = postReadAction(stop, () -> cand.isValid() ? getNeighborJson(cand, extendsScope, room) : null);
-                    if (json == null)
-                        continue;
-                    totalLen += json.toString().length();
-                    if (totalLen > maxSymbols)
-                        return;
-                    selectedJson.put(json);
-                    nonMatchingStatementsAdded.set(true);
-                    if (totalLen > minSymbols)
-                        return;
-                }
-            }
-        } catch (ProcessCanceledException e) {
-            // stopped (see postReadAction): the neighbors added by then stay
+        } catch (ProcessCanceledException | IndexNotReadyException e) {
+            // stopped, or indexing has started (see postReadAction): the neighbors added by then stay
         }
+        return neighbors;
     }
 
     private static @Nullable JSONArray tryExpandShortCodeUntilBudget(@NotNull List<SelectedStatement> selected,
                                                                     int maxExtends,
                                                                     int maxSymbols,
-                                                                    @NotNull BooleanSupplier stop) {
+                                                                    @NotNull BooleanSupplier stop,
+                                                                    AtomicBoolean codeCut) {
         // Rebuild the same set of statements with progressively larger "keepPrefixLength" values
         // (x10 each iteration) while staying within the maxSymbols budget.
         JSONArray best = null;
@@ -1113,6 +1054,7 @@ public class MCPSearchUtils {
                 }
 
                 if (totalLen > maxSymbols) {
+                    codeCut.set(true);
                     break;
                 }
                 if (totalLen == bestLen) {
@@ -1509,12 +1451,6 @@ public class MCPSearchUtils {
             if (cur instanceof InterruptedException) return true;
         }
         return false;
-    }
-
-    private static @NotNull JSONObject getNeighborJson(LSFMCPDeclaration stmt,
-                                                       GlobalSearchScope extendsScope,
-                                                       int sizeLimit) {
-        return getJsonFromStatement(stmt, getElementWithExtends(stmt, extendsScope), MCPSearchUtils.FULL_TEXT_SHORT_CODE_FACTOR, sizeLimit);
     }
 
     // Once the json is over sizeLimit, the code of the remaining extends is not added: the json is longer than

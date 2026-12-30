@@ -578,7 +578,7 @@ public abstract class McpBaseService extends RestService {
                                 .put("minimum", 0)
                                 .put("default", MCPSearchUtils.DEFAULT_MIN_SYMBOLS)
                                 .put("description",
-                                        "Best-effort minimum output size in JSON chars; if the found elements are smaller, the server may append neighboring elements that do not match the filters (meta `too small - non matching elements added`), but not when nothing matches (>= 0). Default: " + MCPSearchUtils.DEFAULT_MIN_SYMBOLS + "."))
+                                        "An uncut answer shorter than this many JSON chars has `neighbors` too, up to this length: the elements that surround the found ones in the code of their modules, the nearest first, each shortened, with `extendsTotal` for its extensions. They do not have to match the filters. 0 for none. Default: " + MCPSearchUtils.DEFAULT_MIN_SYMBOLS + "."))
                         .put("maxSymbols", new JSONObject()
                                 .put("type", "integer")
                                 .put("minimum", 1)
@@ -644,7 +644,7 @@ public abstract class McpBaseService extends RestService {
                                 .put("description", "Extensions of the element, each with its own `location`, `code` and `metacodeStack`: the implementations of an `ABSTRACT` property or action (`+=`, `ACTION+`), `EXTEND` statements and form `DESIGN`s. Looked up in all of `scope`, also outside `modules`. Only the first ones, the same limit for each element, or none if the answer does not fit into `maxSymbols` with all of them: `extendsTotal` is then their number."))
                         .put("extendsTotal", new JSONObject()
                                 .put("type", "integer")
-                                .put("description", "How many extensions the element has, when `extends` does not hold them all for lack of room: raise `maxSymbols` or narrow the search to get them.")));
+                                .put("description", "How many extensions the element has, when `extends` does not hold them all for lack of room: raise `maxSymbols` or narrow the search to get them. `neighbors` never have `extends`: search for the element itself to get them.")));
 
         JSONObject outputSchema = new JSONObject()
                 .put("type", "object")
@@ -653,9 +653,13 @@ public abstract class McpBaseService extends RestService {
                                 .put("type", "array")
                                 .put("items", itemSchema)
                                 .put("description", "Found elements (each item represents one declaration plus its extensions in `extends`)."))
+                        .put("neighbors", new JSONObject()
+                                .put("type", "array")
+                                .put("items", itemSchema)
+                                .put("description", "Elements that surround the found ones in the code of their modules, the nearest first, when an uncut answer is shorter than `minSymbols`: whether or not they match the filters, each with its code shortened and, of its extensions, only their number in `extendsTotal`."))
                         .put("meta", new JSONObject()
                                 .put("type", "string")
-                                .put("description", "Optional single-line meta reason (e.g. `too long - timeout hit`, `too large - max symbols hit`, `too small - non matching elements added`). With `relatedElements`, `too long - timeout hit` goes on to tell how far the search got: that all directly related elements are found, or the locations of the given elements whose directly related ones are not all found."))
+                                .put("description", "Optional single-line meta reason (e.g. `too long - timeout hit`, `too large - max symbols hit`). With `relatedElements`, `too long - timeout hit` goes on to tell how far the search got: that all directly related elements are found, or the locations of the given elements whose directly related ones are not all found."))
                         .put("errors", new JSONObject()
                                 .put("type", "array")
                                 .put("items", new JSONObject().put("type", "string"))
