@@ -62,6 +62,7 @@
             <li>The <code>lsfusion_find_elements</code> MCP tool tells how far a search by <code>relatedElements</code> got when the timeout cuts it: either that all directly related elements are found, or for which of the given elements they are not. What the search finds gets into the answer at once, so a cut answer no longer misses the directly related elements already found</li>
             <li>The <code>lsfusion_find_elements</code> MCP tool gives the elements it adds to an answer shorter than <code>minSymbols</code> apart from the found ones, in <code>neighbors</code>. They are only those that surround the found ones in the same modules, the nearest first, each shortened, and the answer with them is no longer than <code>minSymbols</code></li>
             <li>A new parameter in the <code>WHERE</code> of <code>INPUT</code> of a built-in class, as in <code>INPUT s = STRING LIST name(Server v) WHERE alias(v, INTEGER n)</code>, is marked as an error, as the platform now refuses it</li>
+            <li>The <code>lsfusion_find_elements</code> MCP tool limits an answer to 20 000 symbols by default, as the application server's tool of the same name does, instead of 200 000</li>
         </ul>
     ]]>
     </change-notes>

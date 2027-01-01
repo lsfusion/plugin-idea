@@ -105,7 +105,7 @@ public class MCPSearchUtils {
         }
     }
 
-    public static final int DEFAULT_MAX_SYMBOLS = 200_000; // fail-safe
+    public static final int DEFAULT_MAX_SYMBOLS = 20_000; // as in the server's tool of the same name
     public static final int DEFAULT_MIN_SYMBOLS = 1_000; // fail-safe
     // The search has this long, then the answer comes with what it has found: a client that aborts a long call leaves the
     // agent with nothing. Not a parameter of the call, as the agent does not know the limit of its client. Many clients
