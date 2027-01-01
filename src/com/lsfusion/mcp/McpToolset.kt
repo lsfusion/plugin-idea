@@ -407,8 +407,6 @@ class McpToolset : com.intellij.mcpserver.McpToolset {
         minSymbols: Int = MCPSearchUtils.DEFAULT_MIN_SYMBOLS,
         @McpDescription(description = "Hard cap for total output size in JSON chars (>= 1). Default: ${MCPSearchUtils.DEFAULT_MAX_SYMBOLS}.")
         maxSymbols: Int = MCPSearchUtils.DEFAULT_MAX_SYMBOLS,
-        @McpDescription(description = "Best-effort wall-clock timeout in seconds (>= 1): the answer, possibly partial, comes by then. A larger value than ${MCPSearchUtils.MAX_TIMEOUT_SECS} is lowered to ${MCPSearchUtils.MAX_TIMEOUT_SECS}. Keep it below the MCP client's own time limit for a call (30 s in some clients): a call the client aborts returns nothing. Default: ${MCPSearchUtils.DEFAULT_TIMEOUT_SECS}.")
-        timeoutSeconds: Int = MCPSearchUtils.DEFAULT_TIMEOUT_SECS,
     ): FindElementsResult {
         // Prefer project from MCP call context (correct when multiple projects are open).
         // Fall back to "first open project" if MCP call context doesn't expose project in this build.
@@ -435,7 +433,6 @@ class McpToolset : com.intellij.mcpserver.McpToolset {
             putRaw("relatedDirection", relatedDirection)
             query.put("minSymbols", minSymbols)
             query.put("maxSymbols", maxSymbols)
-            query.put("timeoutSeconds", timeoutSeconds)
             putRaw("moreFilters", moreFilters)
 
             // The IDE's MCP server cancels the job of the call when the client drops the request that carries it (closing

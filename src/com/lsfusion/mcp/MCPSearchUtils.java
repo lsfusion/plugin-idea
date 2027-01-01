@@ -107,12 +107,11 @@ public class MCPSearchUtils {
 
     public static final int DEFAULT_MAX_SYMBOLS = 200_000; // fail-safe
     public static final int DEFAULT_MIN_SYMBOLS = 1_000; // fail-safe
-    public static final int DEFAULT_TIMEOUT_SECS = 10; // default 10 seconds
-    // A larger timeoutSeconds is lowered to it, not rejected: a client that aborts a long call leaves the agent with
-    // nothing, not even what the search has found by then. Many clients abort a call after 60 s (Claude Code over HTTP,
-    // Cursor CLI, the MCP SDK default), and several after 30 s; the answer comes by this deadline, so 25 keeps a few
-    // seconds of the shorter limit for the work outside the timer
-    public static final int MAX_TIMEOUT_SECS = 25;
+    // The search has this long, then the answer comes with what it has found: a client that aborts a long call leaves the
+    // agent with nothing. Not a parameter of the call, as the agent does not know the limit of its client. Many clients
+    // abort a call after 60 s (Claude Code over HTTP, Cursor CLI, the MCP SDK default), and several after 30 s, so 25
+    // keeps a few seconds of the shorter limit for the work outside the timer
+    public static final int TIMEOUT_SECS = 25;
 
     // How often the search checks whether the caller has given up on the call
     private static final long CANCEL_POLL_MILLIS = 100;
@@ -189,16 +188,14 @@ public class MCPSearchUtils {
         int maxSymbols = Math.max(1, query.optInt("maxSymbols", DEFAULT_MAX_SYMBOLS));
         int minSymbols = Math.max(0, query.optInt("minSymbols", DEFAULT_MIN_SYMBOLS));
 
-        // Timeout parsing simplified: only timeoutSeconds is supported; default to 10s
-        int sec = query.optInt("timeoutSeconds", DEFAULT_TIMEOUT_SECS);
-        final long timeoutMillis = (long) Math.min(MAX_TIMEOUT_SECS, Math.max(1, sec)) * 1000L;
+        final long timeoutMillis = TIMEOUT_SECS * 1000L;
 
         // Allocate 90% of timeout for the search stage and 10% for post-processing (expand / neighbors).
         // Do NOT sprinkle timeout checks through the search loops: keep the search logic as-is and only bound it
         // by executor termination time.
         // Both deadlines count from the start of the call, parsing the query included
         final long startMillis = System.currentTimeMillis();
-        final long searchDeadlineMillis = startMillis + Math.max(1L, (timeoutMillis * 9L) / 10L);
+        final long searchDeadlineMillis = startMillis + timeoutMillis * 9L / 10L;
         final long deadlineMillis = startMillis + timeoutMillis;
         final BooleanSupplier stopPostProcessing = () -> isTimedOut(deadlineMillis) || callCancelled.getAsBoolean();
 

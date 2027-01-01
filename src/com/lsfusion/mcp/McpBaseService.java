@@ -198,7 +198,7 @@ public abstract class McpBaseService extends RestService {
                                                     @NotNull JSONObject arguments) {
         try {
             // No way to tell the caller has gone: the request is handled on the built-in server's I/O thread, which then
-            // reads nothing, so the call ends by its timeoutSeconds
+            // reads nothing, so the call ends by MCPSearchUtils.TIMEOUT_SECS
             JSONObject payloadObj = MCPSearchUtils.findElements(project, arguments, () -> false);
             return rpcResult(jsonrpc, id, buildLocalToolCallResult(payloadObj));
         } catch (MCPSearchUtils.InvalidQueryException e) {
@@ -583,12 +583,7 @@ public abstract class McpBaseService extends RestService {
                                 .put("type", "integer")
                                 .put("minimum", 1)
                                 .put("default", MCPSearchUtils.DEFAULT_MAX_SYMBOLS)
-                                .put("description", "Hard cap for total output size in JSON chars (>= 1). Default: " + MCPSearchUtils.DEFAULT_MAX_SYMBOLS + "."))
-                        .put("timeoutSeconds", new JSONObject()
-                                .put("type", "integer")
-                                .put("minimum", 1)
-                                .put("default", MCPSearchUtils.DEFAULT_TIMEOUT_SECS)
-                                .put("description", "Best-effort wall-clock timeout in seconds (>= 1): the answer, possibly partial, comes by then. A larger value than " + MCPSearchUtils.MAX_TIMEOUT_SECS + " is lowered to " + MCPSearchUtils.MAX_TIMEOUT_SECS + ". Keep it below the MCP client's own time limit for a call (30 s in some clients): a call the client aborts returns nothing. Default: " + MCPSearchUtils.DEFAULT_TIMEOUT_SECS + ".")))
+                                .put("description", "Hard cap for total output size in JSON chars (>= 1). Default: " + MCPSearchUtils.DEFAULT_MAX_SYMBOLS + ".")))
                 .put("additionalProperties", false);
 
         JSONObject inputSchema = new JSONObject()
