@@ -662,11 +662,7 @@ public class LSFPsiImplUtil {
                     propertyExpressionList.add(propertyExpression);
                 }
             }
-            LSFWhereInputProp whereInputProp = sourceStatement.getWhereInputProp();
-            if(whereInputProp != null) {
-                propertyExpressionList.add(whereInputProp.getPropertyExpression());
-            }
-            return new ExprsContextModifier(propertyExpressionList);
+            return new ExprsContextModifier(propertyExpressionList); // WHERE declares no parameters, it only chooses among what LIST gives
         } else {
             LSFParamDeclare paramDeclare = inputAction.getParamDeclare();
             if(paramDeclare == null)
