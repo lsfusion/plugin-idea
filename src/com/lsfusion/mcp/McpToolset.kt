@@ -364,7 +364,7 @@ class McpToolset : com.intellij.mcpserver.McpToolset {
     }
 
     @McpTool(name = "lsfusion_find_elements")
-    @McpDescription(description = "Find and inspect lsFusion elements. Results are prioritized (first what the given `modules` declare or extend and what `names` gives whole, then the rest; in each, the nearest first — to `relatedElements`, by the links between; of `classes`, what takes the class itself before what takes its parents —, then modules/classes > properties > actions > forms > others) and automatically truncated to a 'brief' (keeping key parts) to fit maxSymbols. When nothing matches, `items` is empty: search with fewer filters to explore. A found `ABSTRACT` property or action comes with all its implementations in `extends` (if they do not fit, only with the first ones or none, and their number in `extendsTotal`): they are looked up in all of `scope`, also outside `modules`.")
+    @McpDescription(description = "Find and inspect lsFusion elements. Use it rather than a text search to learn which element a name is, what a property or an action takes, where an element is declared, what there is for a class or in a module, what uses an element or extends it; use a text search for the lines a text is in, a comment, or a file that is not lsFusion code. Results are prioritized (first what the given `modules` declare or extend and what `names` gives whole, then the rest; in each, the nearest first — to `relatedElements`, by the links between; of `classes`, what takes the class itself before what takes its parents —, then modules/classes > properties > actions > forms > others) and automatically truncated to a 'brief' (keeping key parts) to fit maxSymbols. Combine the filters you know in one call. If what you need is not in a complete answer, search with fewer filters or by `relatedElements`; if the call times out, or `meta` has `too long - timeout hit` (the search has ${MCPSearchUtils.TIMEOUT_SECS} s), with narrower ones (`modules`, `requiredModules: false`, `elementTypes`). A found `ABSTRACT` property or action comes with all its implementations in `extends` (if they do not fit, only with the first ones or none, and their number in `extendsTotal`): they are looked up in all of `scope`, also outside `modules`.")
     @Suppress("unused")
     suspend fun findElements(
         @McpDescription(description = "lsFusion module filter as CSV (comma-separated) or a list of strings, e.g. `ModuleA, ModuleB` or `[\"ModuleA\", \"ModuleB\"]`. Restricts the result only: `classes` and `relatedElements` are looked up in all of `scope`. A name that matches no lsFusion module in `scope` is an error.")
@@ -378,7 +378,7 @@ class McpToolset : com.intellij.mcpserver.McpToolset {
         )
         scope: JsonValueArg? = null,
         @McpDescription(
-            description = "Element name filter as CSV (comma-separated) or a list of strings. A word (`sum`) is a part of the element's own name, in any case; a name with its namespace (`MyNS.sum`, `MyNS.MyClass`) is the whole canonical name, of a property or an action with its signature (`MyNS.sum[MyNS.MyClass]`) or without; anything else is a Java regex found in the element's own name."
+            description = "Element name filter as CSV (comma-separated) or a list of strings. A word (`sum`) is a part of the element's own name, in any case; a name with its namespace (`MyNS.sum`, `MyNS.MyClass`) is the whole canonical name, of a property or an action with its signature (`MyNS.sum[MyNS.MyClass]`) or without; anything else is a Java regex found in the element's own name. For an exact name, give `MyNS.sum` or `^sum\$`."
         )
         names: JsonValueArg? = null,
         @McpDescription(
@@ -405,7 +405,7 @@ class McpToolset : com.intellij.mcpserver.McpToolset {
         moreFilters: JsonValueArg? = null,
         @McpDescription(description = "An uncut answer shorter than this many JSON chars has `neighbors` too, up to this length: the elements that surround the found ones in the code of their modules, the nearest first, each shortened, with `extendsTotal` for its extensions. They do not have to match the filters. 0 for none. Default: ${MCPSearchUtils.DEFAULT_MIN_SYMBOLS}.")
         minSymbols: Int = MCPSearchUtils.DEFAULT_MIN_SYMBOLS,
-        @McpDescription(description = "Hard cap for total output size in JSON chars (>= 1). Default: ${MCPSearchUtils.DEFAULT_MAX_SYMBOLS}.")
+        @McpDescription(description = "Approximate limit of the answer's size in JSON chars (>= 1): `/*…*/` stands for code left out. With `too large - max symbols hit` in `meta`, narrow the search or raise it. Default: ${MCPSearchUtils.DEFAULT_MAX_SYMBOLS}.")
         maxSymbols: Int = MCPSearchUtils.DEFAULT_MAX_SYMBOLS,
     ): FindElementsResult {
         // Prefer project from MCP call context (correct when multiple projects are open).
